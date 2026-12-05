@@ -942,6 +942,15 @@ button {
     color: #fff;
 }
 
+#screenModal .modal-title {
+    cursor: move;
+    user-select: none;
+}
+
+#screenModal .screen-dragging {
+    transition: none;
+}
+
 .screen-pointer-btn.on {
     color: var(--bs-primary);
     border-color: var(--bs-primary);
@@ -1283,7 +1292,7 @@ button {
 
 .screen-float {
     position: fixed;
-    top: 72px;
+    bottom: 24px;
     right: 24px;
     width: 340px;
     max-width: calc(100vw - 16px);
@@ -1355,6 +1364,8 @@ button {
     justify-content: center;
     opacity: 0;
     transition: opacity .18s;
+    cursor: move;
+    user-select: none;
 }
 
 .screen-float-hint-blur {
@@ -1365,21 +1376,47 @@ button {
 
 .screen-float-hint-text {
     position: relative;
-    font-size: 1.6rem;
+    font-size: 1.5rem;
     font-weight: 600;
     line-height: 1.2;
     letter-spacing: .08em;
     color: #fff;
 }
 
+.screen-float-hint-text.dark {
+    color: #000;
+}
+
+.screen-float-hint-btn {
+    position: absolute;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    padding: .28rem 1.1rem;
+    border: 0;
+    border-radius: .5rem;
+    background: rgba(0, 0, 0, .32);
+    color: #fff;
+    font-size: .95rem;
+    font-weight: 600;
+    letter-spacing: .15em;
+    text-indent: .15em;
+    cursor: pointer;
+    transition: background .15s, transform .15s;
+}
+
+.screen-float-hint-btn:hover {
+    background: rgba(0, 0, 0, .48);
+}
+
+.screen-float-hint-btn:active {
+    transform: translateX(-50%) scale(.94);
+}
+
 .screen-float-body:hover img,
 .screen-float-body:hover canvas,
 .screen-float-body:hover video {
     filter: blur(12px);
-}
-
-.screen-float-hint-text.dark {
-    color: #000;
 }
 
 .screen-float-body:hover .screen-float-hint {
@@ -1662,7 +1699,7 @@ button {
     }
 
     .screen-float {
-        top: 64px;
+        bottom: 16px;
         right: 8px;
         max-width: calc(100vw - 16px);
     }

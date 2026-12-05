@@ -304,6 +304,10 @@
     function trackModals() {
         document.addEventListener('show.bs.modal', function () { state.openModals++; });
         document.addEventListener('hidden.bs.modal', function () { state.openModals = Math.max(0, state.openModals - 1); });
+        document.addEventListener('hide.bs.modal', function (event) {
+            var active = document.activeElement;
+            if (active && active !== document.body && event.target.contains(active)) active.blur();
+        });
 
         $('confirmApply').addEventListener('click', function () {
             var resolver = state.confirmResolver;
@@ -1237,7 +1241,7 @@
         try {
             hintToneCanvas.width = 32;
             hintToneCanvas.height = 32;
-            var ctx = hintToneCanvas.getContext('2d');
+            var ctx = hintToneCanvas.getContext('2d', { willReadFrequently: true });
             ctx.drawImage(media, 0, 0, 32, 32);
             var data = ctx.getImageData(0, 0, 32, 32).data;
             var sum = 0;
@@ -1401,6 +1405,12 @@
         var mediaWidth = Math.min(Math.max(320, maxW - infoWidth), maxH * aspect);
         dialog.style.width = Math.round(mediaWidth + infoWidth) + 'px';
         dialog.style.maxWidth = narrow ? 'calc(100vw - .7rem)' : 'calc(100vw - 32px)';
+        if (dialog.style.position === 'fixed') {
+            var maxLeft = Math.max(4, window.innerWidth - dialog.offsetWidth - 4);
+            var maxTop = Math.max(4, window.innerHeight - dialog.offsetHeight - 4);
+            if (parseFloat(dialog.style.left) > maxLeft) dialog.style.left = maxLeft + 'px';
+            if (parseFloat(dialog.style.top) > maxTop) dialog.style.top = maxTop + 'px';
+        }
     }
 
     function showScreenElement(kind) {
@@ -1744,6 +1754,7 @@
         }
         var screenDialog = $('screenModal').querySelector('.modal-dialog');
         if (screenDialog) screenDialog.classList.remove('modal-fullscreen');
+        resetScreenModalPosition(screenDialog);
         var pointerInfo = $('infoPointer');
         if (pointerInfo) pointerInfo.textContent = '-';
         updateScreenMaxIcon();
@@ -1856,6 +1867,11 @@
 
     var screenMinimized = false;
     var screenFloatDrag = null;
+    var screenInputBlockUntil = 0;
+
+    function screenInputBlocked() {
+        return Date.now() < screenInputBlockUntil;
+    }
 
     var SCREEN_IDLE_MS = 15000;
     var screenLocked = false;
@@ -1916,7 +1932,12 @@
 
     function minimizeScreen() {
         moveScreenMedia($('screenBody'), $('screenFloatBody'));
-        $('screenFloat').classList.remove('d-none');
+        var float = $('screenFloat');
+        float.style.left = '';
+        float.style.top = '';
+        float.style.right = '';
+        float.style.bottom = '';
+        float.classList.remove('d-none');
         screenMinimized = true;
         pauseScreenIdle();
         var instance = bootstrap.Modal.getInstance($('screenModal'));
@@ -1927,6 +1948,7 @@
         moveScreenMedia($('screenFloatBody'), $('screenBody'));
         $('screenFloat').classList.add('d-none');
         screenMinimized = false;
+        screenInputBlockUntil = Date.now() + 500;
         var instance = bootstrap.Modal.getInstance($('screenModal'));
         if (instance) instance.show();
         noteScreenActivity();
@@ -1949,12 +1971,14 @@
             dy: event.clientY - rect.top
         };
         float.style.right = 'auto';
+        float.style.bottom = 'auto';
         float.style.left = rect.left + 'px';
         float.style.top = rect.top + 'px';
         event.preventDefault();
-        var bar = $('screenFloatBar');
-        if (bar.setPointerCapture) {
-            try { bar.setPointerCapture(event.pointerId); } catch (e) { }
+        var capture = event.currentTarget;
+        if (!capture || !capture.setPointerCapture) capture = $('screenFloatBar');
+        if (capture && capture.setPointerCapture) {
+            try { capture.setPointerCapture(event.pointerId); } catch (e) { }
         }
     }
 
@@ -1974,10 +1998,72 @@
         screenFloatDrag = null;
     }
 
+    var screenModalDrag = null;
+
+    function resetScreenModalPosition(dialog) {
+        if (!dialog) return;
+        dialog.classList.remove('screen-dragging');
+        dialog.style.position = '';
+        dialog.style.margin = '';
+        dialog.style.transform = '';
+        dialog.style.left = '';
+        dialog.style.top = '';
+    }
+
+    function screenModalDragStart(event) {
+        if (event.button !== 0) return;
+        var dialog = $('screenModal').querySelector('.modal-dialog');
+        if (!dialog || dialog.classList.contains('modal-fullscreen')) return;
+        if (event.target.closest &&
+            event.target.closest('button, select, input, a, .dropdown, .screen-tools')) return;
+        var rect = dialog.getBoundingClientRect();
+        screenModalDrag = {
+            dx: event.clientX - rect.left,
+            dy: event.clientY - rect.top,
+            width: rect.width,
+            height: rect.height
+        };
+        dialog.classList.add('screen-dragging');
+        dialog.style.position = 'fixed';
+        dialog.style.margin = '0';
+        dialog.style.transform = 'none';
+        dialog.style.left = rect.left + 'px';
+        dialog.style.top = rect.top + 'px';
+        event.preventDefault();
+        var header = $('screenModal').querySelector('.modal-header');
+        if (header && header.setPointerCapture) {
+            try { header.setPointerCapture(event.pointerId); } catch (e) { }
+        }
+    }
+
+    function screenModalDragMove(event) {
+        if (!screenModalDrag) return;
+        var dialog = $('screenModal').querySelector('.modal-dialog');
+        if (!dialog) return;
+        var x = event.clientX - screenModalDrag.dx;
+        var y = event.clientY - screenModalDrag.dy;
+        var maxX = Math.max(4, window.innerWidth - screenModalDrag.width - 4);
+        var maxY = Math.max(4, window.innerHeight - screenModalDrag.height - 4);
+        dialog.style.left = Math.max(4, Math.min(maxX, x)) + 'px';
+        dialog.style.top = Math.max(4, Math.min(maxY, y)) + 'px';
+        event.preventDefault();
+    }
+
+    function screenModalDragEnd() {
+        screenModalDrag = null;
+    }
+
+    function minimizeScreenForDrop() {
+        var modal = $('screenModal');
+        if (!modal || !modal.classList.contains('show')) return;
+        minimizeScreen();
+    }
+
     function toggleScreenMaximize() {
         var dialog = $('screenModal').querySelector('.modal-dialog');
         if (!dialog) return;
-        dialog.classList.toggle('modal-fullscreen');
+        var full = dialog.classList.toggle('modal-fullscreen');
+        if (full) resetScreenModalPosition(dialog);
         fitScreenDialog();
         if (screenLoadingVisible()) {
             if (dialog.classList.contains('modal-fullscreen')) {
@@ -2112,7 +2198,7 @@
     }
 
     function screenPointerDown(event, element) {
-        if (!screenInfo || screenLocked) return;
+        if (!screenInfo || screenLocked || screenInputBlocked()) return;
         noteScreenActivity();
         if (event.button === 3 || event.button === 4) {
             var side = screenPoint(event, element, false);
@@ -2160,7 +2246,7 @@
     }
 
     function screenPointerMove(event, element) {
-        if (screenLocked) return;
+        if (screenLocked || screenInputBlocked()) return;
         noteScreenActivity();
         if (!pointerActive) {
             if (!screenPointerVisible) return;
@@ -2182,7 +2268,7 @@
     }
 
     function screenPointerUp(event, element) {
-        if (screenLocked) return;
+        if (screenLocked || screenInputBlocked()) return;
         noteScreenActivity();
         if (!pointerActive) return;
         pointerActive = false;
@@ -2200,7 +2286,7 @@
     }
 
     function screenPointerCancel(event, element) {
-        if (screenLocked) return;
+        if (screenLocked || screenInputBlocked()) return;
         if (!pointerActive) return;
         pointerActive = false;
         pointerPending = null;
@@ -2215,7 +2301,7 @@
     }
 
     function screenWheel(event, element) {
-        if (!screenInfo || screenLocked) return;
+        if (!screenInfo || screenLocked || screenInputBlocked()) return;
         var point = screenPoint(event, element, true);
         if (!point) return;
         event.preventDefault();
@@ -2304,7 +2390,7 @@
 
     function screenKeyDown(event) {
         if (!screenKeyboardActive() || screenTyping(event) || screenKeyHelpOpen()) return;
-        if (screenLocked) return;
+        if (screenLocked || screenInputBlocked()) return;
         var vk = keyToVk(event);
         if (!vk) return;
         event.preventDefault();
@@ -2318,7 +2404,7 @@
 
     function screenKeyUp(event) {
         if (!screenKeyboardActive()) return;
-        if (screenLocked) return;
+        if (screenLocked || screenInputBlocked()) return;
         var vk = keyToVk(event);
         if (!vk) return;
         event.preventDefault();
@@ -2608,8 +2694,7 @@
             event.stopPropagation();
             rosterDragging = false;
             card.classList.remove('dragover');
-            dragDepth = 0;
-            $('dropHint').classList.remove('show');
+            hideDropHint();
             addDroppedFiles(event.dataTransfer, state.dirId, folderPath);
         });
         return card;
@@ -3855,7 +3940,27 @@
 
     /* ---------------- events ---------------- */
 
-    var dragDepth = 0;
+    var dragHintTimer = 0;
+
+    function showDropHint() {
+        var hint = $('dropHint');
+        if (!hint) return;
+        hint.classList.add('show');
+        if (dragHintTimer) clearTimeout(dragHintTimer);
+        dragHintTimer = setTimeout(function () {
+            dragHintTimer = 0;
+            hideDropHint();
+        }, 700);
+    }
+
+    function hideDropHint() {
+        if (dragHintTimer) {
+            clearTimeout(dragHintTimer);
+            dragHintTimer = 0;
+        }
+        var hint = $('dropHint');
+        if (hint) hint.classList.remove('show');
+    }
 
     function bindEvents() {
         trackModals();
@@ -3981,6 +4086,11 @@
         $('screenMinimize').addEventListener('click', minimizeScreen);
         $('screenFloatExpand').addEventListener('click', expandScreen);
         $('screenFloatClose').addEventListener('click', closeScreenFromFloat);
+        var screenHeader = $('screenModal').querySelector('.modal-header');
+        screenHeader.addEventListener('pointerdown', screenModalDragStart);
+        screenHeader.addEventListener('pointermove', screenModalDragMove);
+        screenHeader.addEventListener('pointerup', screenModalDragEnd);
+        screenHeader.addEventListener('pointercancel', screenModalDragEnd);
         var floatBar = $('screenFloatBar');
         floatBar.addEventListener('pointerdown', screenFloatDragStart);
         floatBar.addEventListener('pointermove', screenFloatDragMove);
@@ -3989,6 +4099,14 @@
         var floatBody = $('screenFloatBody');
         floatBody.addEventListener('pointerenter', startHintTone);
         floatBody.addEventListener('pointerleave', stopHintTone);
+        floatBody.addEventListener('pointerdown', screenFloatDragStart);
+        floatBody.addEventListener('pointermove', screenFloatDragMove);
+        floatBody.addEventListener('pointerup', screenFloatDragEnd);
+        floatBody.addEventListener('pointercancel', screenFloatDragEnd);
+        $('screenFloatOpen').addEventListener('click', function () {
+            screenFloatDragEnd();
+            expandScreen();
+        });
         var screenTargets = [$('screenImage'), $('screenCanvas'), $('screenVideo')];
         for (var s = 0; s < screenTargets.length; s++) {
             (function (element) {
@@ -4086,31 +4204,29 @@
         window.addEventListener('dragenter', function (event) {
             if (!event.dataTransfer || !hasFiles(event.dataTransfer)) return;
             event.preventDefault();
+            minimizeScreenForDrop();
             if (state.rosterEnabled) return;
-            dragDepth++;
-            $('dropHint').classList.add('show');
+            showDropHint();
         });
         window.addEventListener('dragover', function (event) {
             if (!event.dataTransfer || !hasFiles(event.dataTransfer)) return;
             event.preventDefault();
             event.dataTransfer.dropEffect = 'copy';
+            if (state.rosterEnabled) return;
+            showDropHint();
         });
         window.addEventListener('dragleave', function (event) {
             if (state.rosterEnabled) {
                 rosterDragging = false;
                 return;
             }
-            dragDepth--;
-            if (dragDepth <= 0) {
-                dragDepth = 0;
-                $('dropHint').classList.remove('show');
-            }
+            if (!event.relatedTarget) hideDropHint();
         });
+        window.addEventListener('dragend', function () { hideDropHint(); });
         window.addEventListener('drop', function (event) {
             if (!event.dataTransfer) return;
             event.preventDefault();
-            dragDepth = 0;
-            $('dropHint').classList.remove('show');
+            hideDropHint();
             if (state.rosterEnabled) {
                 rosterDragging = false;
                 loadList(false);
@@ -4121,8 +4237,7 @@
 
         document.addEventListener('keydown', function (event) {
             if (event.key === 'Escape') {
-                $('dropHint').classList.remove('show');
-                dragDepth = 0;
+                hideDropHint();
                 hideTreeMenu();
             }
         });
@@ -4197,8 +4312,15 @@
     /* ---------------- init ---------------- */
 
     async function init() {
-        console.log('%c801课件上传', 'font-size:16px;font-weight:700;color:#0d6efd');
-        console.log('开发者：明灯花月夜　网址：mdhyy.cn');
+        console.log(
+            '%c801课件上传 %c\n%c开发者 %c明灯花月夜 %c· %cmdhyy.cn',
+            'padding:10px 20px;border-radius:12px;background:linear-gradient(120deg,#0d6efd 0%,#6f42c1 60%,#d63384 100%);color:#fff;font-size:20px;font-weight:800;letter-spacing:5px;',
+            '',
+            'color:#8b95a5;font-size:12px;letter-spacing:1px;',
+            'color:#0d6efd;font-size:20px;font-weight:800;letter-spacing:2px;',
+            'color:#c4cad3;',
+            'color:#d63384;font-size:20px;font-weight:800;letter-spacing:1px;'
+        );
         worker = new Worker('/sha256-worker.js');
         worker.onmessage = function (event) {
             var message = event.data;
