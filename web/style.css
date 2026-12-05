@@ -1541,6 +1541,8 @@ button {
 
 .conn-state,
 .conn-info,
+.battery-pill,
+.sys-pill,
 .file-count,
 .disk-meter-text,
 .brand-version,
@@ -1565,9 +1567,99 @@ button {
     display: none;
 }
 
+.battery-pill .bi {
+    font-size: 14px;
+}
+
+.battery-pill.charging {
+    color: var(--bs-success-text-emphasis);
+}
+
+.battery-pill.low {
+    color: var(--bs-danger-text-emphasis);
+}
+
+.sys-pill {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 14rem;
+}
+
+.sys-pill > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sys-pill .bi {
+    flex: 0 0 auto;
+    font-size: 14px;
+}
+
+#audioPill {
+    max-width: 12rem;
+}
+
+.sys-pill.muted {
+    border-color: transparent;
+    background: var(--bs-warning-bg-subtle);
+    color: var(--bs-warning-text-emphasis);
+}
+
+.sys-pill.danger {
+    border-color: transparent;
+    background: var(--bs-danger-bg-subtle);
+    color: var(--bs-danger-text-emphasis);
+}
+
+#fullscreenPill {
+    border-color: transparent;
+    background: var(--bs-success-bg-subtle);
+    color: var(--bs-success-text-emphasis);
+}
+
 .brand-version {
+    position: relative;
     padding: 0 7px;
     font-size: 11px;
+    cursor: pointer;
+}
+
+.brand-version.has-update::after {
+    content: "";
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--bs-danger);
+    box-shadow: 0 0 0 2px var(--bs-body-bg);
+}
+
+.update-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 6px 0;
+    font-size: 14px;
+}
+
+.update-row span {
+    color: var(--bs-secondary-color);
+}
+
+.update-status {
+    min-height: 18px;
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--bs-secondary-color);
+}
+
+.update-progress {
+    height: 8px;
+    margin-top: 10px;
 }
 
 .conn-state.ok {
@@ -1594,9 +1686,33 @@ button {
 
 /* ---------------- 手机适配 ---------------- */
 
-@media (max-width: 900px) {
-    .disk-meter-text {
+@media (max-width: 1100px) {
+    .conn-info {
+        max-width: 8rem;
+    }
+
+    #audioPill {
+        display: none !important;
+    }
+
+    .disk-meter {
         display: none;
+    }
+}
+
+@media (max-width: 900px) {
+    #perfPill {
+        display: none !important;
+    }
+
+    .conn-info {
+        display: none;
+    }
+}
+
+@media (max-width: 740px) {
+    #displayPill {
+        display: none !important;
     }
 }
 

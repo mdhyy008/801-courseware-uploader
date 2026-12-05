@@ -35,6 +35,26 @@
         <span id="connText" title="服务器连接状态：未连接">未连接</span>
         <span class="conn-dot" id="connDot" title="未连接"></span>
         <span class="conn-info" id="connInfo"></span>
+        <span class="battery-pill d-none" id="batteryPill" title="">
+            <i class="bi bi-battery-full" id="batteryIcon"></i>
+            <span id="batteryText"></span>
+        </span>
+        <span class="sys-pill d-none" id="displayPill" title="">
+            <i class="bi bi-display" id="displayIcon"></i>
+            <span id="displayText"></span>
+        </span>
+        <span class="sys-pill d-none" id="fullscreenPill" title="">
+            <i class="bi bi-fullscreen"></i>
+            <span>放映中</span>
+        </span>
+        <span class="sys-pill d-none" id="perfPill" title="">
+            <i class="bi bi-cpu"></i>
+            <span id="perfText"></span>
+        </span>
+        <span class="sys-pill d-none" id="audioPill" title="">
+            <i class="bi bi-volume-up-fill" id="audioIcon"></i>
+            <span id="audioText"></span>
+        </span>
         <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="btnDiskSpace" title="磁盘空间">
             <i class="bi bi-hdd"></i>
         </button>
@@ -435,6 +455,29 @@
             <span class="screen-float-hint-blur" aria-hidden="true"></span>
             <span class="screen-float-hint-text">请展开使用</span>
             <button type="button" class="screen-float-hint-btn" id="screenFloatOpen">展开</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="updateModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">版本更新</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <div class="update-row"><span>当前版本</span><strong id="updateCurrent">-</strong></div>
+                <div class="update-row"><span>最新版本</span><strong id="updateLatest">-</strong></div>
+                <div class="update-status" id="updateStatus"></div>
+                <div class="progress update-progress d-none" id="updateProgress">
+                    <div class="progress-bar" id="updateProgressBar" style="width:0%"></div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button>
+                <button type="button" class="btn btn-primary" id="updateApply">更新</button>
+            </div>
         </div>
     </div>
 </div>

@@ -67,6 +67,19 @@ namespace _801CoursewareUploader
             uploads = new UploadManager(catalog);
             auth = new WebAuth();
             server = new WebServer(catalog, uploads, auth);
+            server.ShutdownRequested = delegate
+            {
+                closingConfirmed = true;
+                try
+                {
+                    BeginInvoke(new Action(ExitApplication));
+                }
+                catch
+                {
+                    try { ExitApplication(); }
+                    catch { Environment.Exit(0); }
+                }
+            };
             StartServer();
 
             addButton = new FluentButton();

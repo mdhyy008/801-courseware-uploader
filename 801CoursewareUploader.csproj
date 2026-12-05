@@ -129,7 +129,9 @@
     <Compile Include="src\Native.cs" />
     <Compile Include="src\QrCode.cs" />
     <Compile Include="src\ScreenControl.cs" />
+    <Compile Include="src\SystemStatus.cs" />
     <Compile Include="src\Theme.cs" />
+    <Compile Include="src\UpdateService.cs" />
     <Compile Include="src\UploadManager.cs" />
     <Compile Include="src\WebAuth.cs" />
     <Compile Include="src\WebServer.cs" />

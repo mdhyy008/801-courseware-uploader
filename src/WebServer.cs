@@ -88,6 +88,7 @@ namespace _801CoursewareUploader
         public bool LanMode { get; private set; }
         public int Port { get; private set; }
         public string LastError { get; private set; }
+        public Action ShutdownRequested;
 
         public WebServer(FileCatalog catalog, UploadManager uploads, WebAuth auth)
         {
@@ -256,6 +257,21 @@ namespace _801CoursewareUploader
             if (string.Equals(path, "/api/status", StringComparison.OrdinalIgnoreCase) && method == "GET")
             {
                 HandleStatus(context);
+                return;
+            }
+            if (string.Equals(path, "/api/update/check", StringComparison.OrdinalIgnoreCase) && method == "GET")
+            {
+                HandleUpdateCheck(context);
+                return;
+            }
+            if (string.Equals(path, "/api/update/apply", StringComparison.OrdinalIgnoreCase) && method == "POST")
+            {
+                HandleUpdateApply(context);
+                return;
+            }
+            if (string.Equals(path, "/api/update/status", StringComparison.OrdinalIgnoreCase) && method == "GET")
+            {
+                HandleUpdateStatus(context);
                 return;
             }
             if (string.Equals(path, "/api/qrcode", StringComparison.OrdinalIgnoreCase) && method == "GET")
@@ -561,8 +577,63 @@ namespace _801CoursewareUploader
                 device = DeviceName(),
                 ip = LanSetup.GetLanIp(),
                 screen = ScreenEnabled,
+                battery = BatteryStatus(),
+                system = SystemStatus.Snapshot(),
                 disks = DiskSpace(entries)
             });
+        }
+
+        private void HandleUpdateCheck(HttpListenerContext context)
+        {
+            bool force = string.Equals(Query(context, "force"), "1", StringComparison.Ordinal);
+            UpdateService.Refresh(force);
+            WriteJson(context, 200, UpdatePayload());
+        }
+
+        private void HandleUpdateApply(HttpListenerContext context)
+        {
+            string error;
+            bool ok = UpdateService.BeginApply(ShutdownRequested, out error);
+            WriteJson(context, ok ? 200 : 409, new { ok = ok, error = error });
+        }
+
+        private void HandleUpdateStatus(HttpListenerContext context)
+        {
+            WriteJson(context, 200, UpdatePayload());
+        }
+
+        private static object UpdatePayload()
+        {
+            return new
+            {
+                current = UpdateService.CurrentVersionText,
+                latest = UpdateService.LatestVersionText,
+                hasUpdate = UpdateService.HasUpdate,
+                url = UpdateService.DownloadUrlText,
+                state = UpdateService.StateText,
+                progress = UpdateService.ProgressPercent,
+                error = UpdateService.CheckErrorText,
+                applyError = UpdateService.ApplyErrorText
+            };
+        }
+
+        private static object BatteryStatus()
+        {
+            try
+            {
+                System.Windows.Forms.PowerStatus power = System.Windows.Forms.SystemInformation.PowerStatus;
+                System.Windows.Forms.BatteryChargeStatus status = power.BatteryChargeStatus;
+                if ((status & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) != 0) return null;
+                int percent = (int)Math.Round(power.BatteryLifePercent * 100f);
+                if (percent < 0 || percent > 100) percent = -1;
+                bool charging = (status & System.Windows.Forms.BatteryChargeStatus.Charging) != 0 ||
+                                power.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+                return new { present = true, percent = percent, charging = charging };
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private bool ScreenEnabled

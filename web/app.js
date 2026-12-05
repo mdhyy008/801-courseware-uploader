@@ -179,10 +179,17 @@
         if (button) button.classList.toggle('d-none', !enabled);
     }
 
+    var serverVersion = '';
+
     function updateServerLabel(data) {
         if (!data) return;
         var version = $('brandVersion');
-        if (version && data.version) version.textContent = 'v' + data.version;
+        if (version && data.version) {
+            version.textContent = 'v' + data.version;
+            serverVersion = data.version;
+        }
+        updateBattery(data.battery);
+        updateSystemStatus(data.system);
         var device = data.device || '';
         var where = '';
         if (data.ip) {
@@ -200,6 +207,278 @@
             deviceName = device;
             applyScreenTitle();
         }
+    }
+
+    function updateBattery(battery) {
+        var pill = $('batteryPill');
+        if (!pill) return;
+        if (!battery || !battery.present) {
+            pill.classList.add('d-none');
+            return;
+        }
+        pill.classList.remove('d-none');
+        var percent = typeof battery.percent === 'number' ? battery.percent : -1;
+        var charging = !!battery.charging;
+        var name;
+        if (charging) name = 'battery-charging';
+        else if (percent < 0 || percent >= 80) name = 'battery-full';
+        else if (percent >= 40) name = 'battery-half';
+        else if (percent >= 15) name = 'battery-low';
+        else name = 'battery';
+        $('batteryIcon').className = 'bi bi-' + name;
+        $('batteryText').textContent = percent >= 0 ? percent + '%' : '';
+        pill.title = charging ? '正在充电' : '使用电池';
+        pill.classList.toggle('charging', charging);
+        pill.classList.toggle('low', !charging && percent >= 0 && percent <= 15);
+    }
+
+    function updateSystemStatus(system) {
+        if (!system) return;
+        updateDisplayPill(system.display);
+        updateFullscreenPill(system.fullscreen);
+        updatePerfPill(system.perf);
+        updateAudioPill(system.audio);
+    }
+
+    function updateDisplayPill(display) {
+        var pill = $('displayPill');
+        if (!pill) return;
+        if (!display || !display.mode) {
+            pill.classList.add('d-none');
+            return;
+        }
+        pill.classList.remove('d-none');
+        var text = display.mode;
+        if (display.width && display.height) {
+            text += ' ' + display.width + '×' + display.height;
+        }
+        if (display.count > 1) text += ' ×' + display.count;
+        $('displayText').textContent = text;
+        $('displayIcon').className = 'bi bi-' +
+            (display.mode === '复制屏' ? 'display-fill' : 'display');
+        var detail = display.mode;
+        if (display.count) detail += ' · ' + display.count + ' 台显示器';
+        var lines = [];
+        var screens = display.screens || [];
+        if (screens.length > 1) {
+            var secondary = 0;
+            for (var i = 0; i < screens.length; i++) {
+                var screen = screens[i];
+                if (!screen.width || !screen.height) continue;
+                var label;
+                if (screen.primary) {
+                    label = '主屏';
+                } else {
+                    secondary++;
+                    label = '副屏 ' + secondary;
+                }
+                lines.push(label + ' ' + screen.width + '×' + screen.height);
+            }
+        }
+        if (!lines.length && display.width && display.height) {
+            detail += ' · ' + display.width + '×' + display.height;
+        }
+        pill.title = lines.length ? detail + '\n' + lines.join('\n') : detail;
+    }
+
+    function updateFullscreenPill(fullscreen) {
+        var pill = $('fullscreenPill');
+        if (!pill) return;
+        var active = !!(fullscreen && fullscreen.active);
+        pill.classList.toggle('d-none', !active);
+        if (!active) return;
+        var app = fullscreen.app || '';
+        pill.title = app ? app + ' 正在全屏' : '前台窗口正在全屏';
+    }
+
+    function updatePerfPill(perf) {
+        var pill = $('perfPill');
+        if (!pill) return;
+        if (!perf) {
+            pill.classList.add('d-none');
+            return;
+        }
+        var cpu = typeof perf.cpu === 'number' ? perf.cpu : -1;
+        var memory = typeof perf.memory === 'number' ? perf.memory : -1;
+        var parts = [];
+        if (cpu >= 0) parts.push('CPU ' + cpu + '%');
+        if (memory >= 0) parts.push('内存 ' + memory + '%');
+        if (!parts.length) {
+            pill.classList.add('d-none');
+            return;
+        }
+        pill.classList.remove('d-none');
+        $('perfText').textContent = parts.join(' · ');
+        pill.title = parts.join(' · ');
+        pill.classList.toggle('danger', cpu >= 85 || memory >= 90);
+    }
+
+    function updateAudioPill(audio) {
+        var pill = $('audioPill');
+        if (!pill) return;
+        if (!audio) {
+            pill.classList.add('d-none');
+            return;
+        }
+        pill.classList.remove('d-none');
+        var name = audio.device || '默认音频输出';
+        $('audioText').textContent = name;
+        var icon = 'volume-up-fill';
+        if (audio.muted) icon = 'volume-mute-fill';
+        else if (typeof audio.volume === 'number' && audio.volume <= 0) icon = 'volume-mute-fill';
+        else if (typeof audio.volume === 'number' && audio.volume < 50) icon = 'volume-down-fill';
+        $('audioIcon').className = 'bi bi-' + icon;
+        var detail = name;
+        if (typeof audio.volume === 'number' && audio.volume >= 0) {
+            detail += ' · 音量 ' + audio.volume + '%';
+        }
+        if (audio.muted) detail += ' · 已静音';
+        pill.title = detail;
+        pill.classList.toggle('muted', !!audio.muted);
+    }
+
+    var updateInfo = null;
+    var updateChecking = false;
+    var updateBusy = false;
+    var updatePoll = 0;
+    var updateReloading = false;
+
+    function updateBadge() {
+        var badge = $('brandVersion');
+        if (!badge) return;
+        var has = !!(updateInfo && updateInfo.hasUpdate);
+        badge.classList.toggle('has-update', has);
+        badge.title = has ? '发现新版本' : '版本信息';
+    }
+
+    function checkUpdate(force) {
+        if (updateChecking || updateBusy) return;
+        updateChecking = true;
+        renderUpdateDialog();
+        fetch('/api/update/check' + (force ? '?force=1' : ''), { cache: 'no-store' })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+                if (data) updateInfo = data;
+            })
+            .catch(function () { })
+            .then(function () {
+                updateChecking = false;
+                updateBadge();
+                renderUpdateDialog();
+            });
+    }
+
+    function openUpdateModal() {
+        modal('updateModal').show();
+        renderUpdateDialog();
+        checkUpdate(false);
+    }
+
+    function renderUpdateDialog() {
+        var modalEl = $('updateModal');
+        if (!modalEl) return;
+        var current = updateInfo && updateInfo.current ? updateInfo.current : serverVersion;
+        var latest = updateInfo && updateInfo.latest ? updateInfo.latest : '';
+        $('updateCurrent').textContent = current ? 'v' + current : '-';
+        $('updateLatest').textContent = latest ? 'v' + latest : (updateChecking ? '检查中' : '-');
+        if (updateBusy) return;
+        $('updateApply').disabled = !(updateInfo && updateInfo.hasUpdate);
+        var status = $('updateStatus');
+        if (updateChecking) status.textContent = '正在检查';
+        else if (updateInfo && updateInfo.hasUpdate) status.textContent = '可更新';
+        else if (updateInfo && updateInfo.error) status.textContent = updateInfo.error;
+        else if (latest) status.textContent = '已是最新版本';
+        else status.textContent = '';
+        $('updateProgress').classList.add('d-none');
+        $('updateProgressBar').style.width = '0%';
+    }
+
+    function applyUpdate() {
+        if (updateBusy || !updateInfo || !updateInfo.hasUpdate) return;
+        updateBusy = true;
+        updateReloading = false;
+        $('updateApply').disabled = true;
+        $('updateStatus').textContent = '正在下载';
+        $('updateProgress').classList.remove('d-none');
+        $('updateProgressBar').style.width = '0%';
+        postJson('/api/update/apply', {}).then(function (result) {
+            if (result && result.error) throw new Error(result.error);
+            startUpdatePoll();
+        }).catch(function (err) {
+            updateBusy = false;
+            $('updateApply').disabled = false;
+            $('updateStatus').textContent = (err && err.message) || '更新失败';
+            $('updateProgress').classList.add('d-none');
+        });
+    }
+
+    function startUpdatePoll() {
+        if (updatePoll) clearInterval(updatePoll);
+        updatePoll = setInterval(pollUpdateStatus, 1000);
+        pollUpdateStatus();
+    }
+
+    function pollUpdateStatus() {
+        fetch('/api/update/status', { cache: 'no-store' })
+            .then(function (response) { return response.json(); })
+            .then(function (data) {
+                if (!data) return;
+                if (data.state === 'error') {
+                    failUpdate(data.applyError || '更新失败');
+                    return;
+                }
+                if (data.state === 'restarting') {
+                    waitForRestart();
+                    return;
+                }
+                $('updateProgressBar').style.width = (data.progress || 0) + '%';
+                $('updateStatus').textContent = data.state === 'extracting' ? '正在安装' : '正在下载';
+            })
+            .catch(function () {
+                waitForRestart();
+            });
+    }
+
+    function failUpdate(message) {
+        if (updatePoll) {
+            clearInterval(updatePoll);
+            updatePoll = 0;
+        }
+        updateBusy = false;
+        $('updateApply').disabled = false;
+        $('updateStatus').textContent = message;
+        $('updateProgress').classList.add('d-none');
+    }
+
+    function waitForRestart() {
+        if (updatePoll) {
+            clearInterval(updatePoll);
+            updatePoll = 0;
+        }
+        $('updateStatus').textContent = '正在重启';
+        $('updateProgress').classList.remove('d-none');
+        $('updateProgressBar').style.width = '100%';
+        if (updateReloading) return;
+        updateReloading = true;
+        var attempts = 0;
+        var timer = setInterval(function () {
+            attempts++;
+            fetch('/api/status', { cache: 'no-store' })
+                .then(function (response) {
+                    if (!response.ok) throw new Error('wait');
+                    return response.json();
+                })
+                .then(function (data) {
+                    if (!data) return;
+                    clearInterval(timer);
+                    location.reload();
+                })
+                .catch(function () {
+                    if (attempts < 120) return;
+                    clearInterval(timer);
+                    failUpdate('更新超时，请手动刷新页面');
+                });
+        }, 1500);
     }
 
     function sizeText(bytes) {
@@ -4013,6 +4292,9 @@
             modal('qrModal').show();
         });
 
+        $('brandVersion').addEventListener('click', openUpdateModal);
+        $('updateApply').addEventListener('click', applyUpdate);
+
         $('btnDiskSpace').addEventListener('click', function () { showDiskSpace(); });
 
         $('btnScreen').addEventListener('click', function () { openScreen(); });
@@ -4359,6 +4641,8 @@
 
         bindEvents();
         updateQueueVisibility();
+        checkUpdate(false);
+        setInterval(function () { checkUpdate(false); }, 15 * 60 * 1000);
 
         try {
             await refreshStatus();

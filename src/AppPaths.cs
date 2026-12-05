@@ -14,6 +14,7 @@ namespace _801CoursewareUploader
         public static readonly string IndexDir = Path.Combine(DataDir, "index");
         public static readonly string UploadsDir = Path.Combine(DataDir, "uploads");
         public static readonly string TmpDir = Path.Combine(DataDir, "tmp");
+        public static readonly string UpdateDir = Path.Combine(DataDir, "update");
         public static readonly string LanStateFile = Path.Combine(DataDir, "lan.json");
 
         public static void Ensure()
