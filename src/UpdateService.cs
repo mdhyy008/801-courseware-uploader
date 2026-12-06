@@ -1,24 +1,29 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 namespace _801CoursewareUploader
 {
     internal static class UpdateService
     {
-        private const string SiteUrl = "https://801.mdhyy.cn/courseware.html";
+        private const string VersionUrl = "https://801.mdhyy.cn/downloads/801CoursewareUploader-version.json";
         private const string ExeName = "801CoursewareUploader.exe";
 
         private static readonly object gate = new object();
+        private static readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
 
         private static string latest = "";
         private static string download = "";
+        private static string downloadSha = "";
         private static string checkError = "";
         private static DateTime checkedAt = DateTime.MinValue;
 
@@ -122,11 +127,14 @@ namespace _801CoursewareUploader
                 checkedAt = DateTime.UtcNow;
             }
 
-            string html = null;
+            string json = null;
             string error = null;
             try
             {
-                html = FetchText(SiteUrl);
+                string url = VersionUrl + "?t=" + ((long)(DateTime.UtcNow -
+                    new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds)
+                    .ToString(CultureInfo.InvariantCulture);
+                json = FetchText(url);
             }
             catch (Exception ex)
             {
@@ -135,26 +143,41 @@ namespace _801CoursewareUploader
 
             string nextLatest = "";
             string nextUrl = "";
-            if (html != null)
+            string nextSha = "";
+            if (json != null)
             {
-                Match versionMatch = Regex.Match(html,
-                    "\"softwareVersion\"\\s*:\\s*\"([0-9]+(?:\\.[0-9]+){1,3})\"");
-                if (!versionMatch.Success)
-                    versionMatch = Regex.Match(html,
-                        "<title>[^<]*?v([0-9]+(?:\\.[0-9]+){1,3})", RegexOptions.IgnoreCase);
-                if (versionMatch.Success) nextLatest = versionMatch.Groups[1].Value;
+                try
+                {
+                    Dictionary<string, object> data =
+                        serializer.Deserialize<Dictionary<string, object>>(json);
+                    nextLatest = ReadString(data, "version").Trim();
+                    nextUrl = ReadString(data, "downloadUrl").Trim();
+                    nextSha = ReadString(data, "sha256").Trim();
 
-                Match urlMatch = Regex.Match(html, "\"downloadUrl\"\\s*:\\s*\"([^\"]+)\"");
-                if (urlMatch.Success) nextUrl = urlMatch.Groups[1].Value;
-                if (nextUrl.Length > 0 && !IsTrustedDownload(nextUrl)) nextUrl = "";
+                    Version parsed;
+                    if (!Version.TryParse(nextLatest, out parsed)) nextLatest = "";
+
+                    Uri relative;
+                    if (nextUrl.Length > 0 && Uri.TryCreate(nextUrl, UriKind.Relative, out relative))
+                        nextUrl = new Uri(new Uri(VersionUrl), nextUrl).AbsoluteUri;
+                    if (nextUrl.Length > 0 && !IsTrustedDownload(nextUrl)) nextUrl = "";
+                }
+                catch
+                {
+                    nextLatest = "";
+                    nextUrl = "";
+                    nextSha = "";
+                }
             }
 
             lock (gate)
             {
-                if (html != null && nextLatest.Length > 0)
+                if (nextLatest.Length > 0)
                 {
                     latest = nextLatest;
                     download = nextUrl;
+                    downloadSha = nextUrl.Length > 0 && IsSha256(nextSha)
+                        ? nextSha.ToLowerInvariant() : "";
                     checkError = nextUrl.Length == 0 ? "下载地址无效" : "";
                 }
                 else
@@ -230,6 +253,14 @@ namespace _801CoursewareUploader
             catch { }
 
             DownloadFile(url, zipPath);
+
+            string expected;
+            lock (gate) expected = downloadSha;
+            if (!IsSha256(expected))
+                throw new InvalidOperationException("更新信息缺少校验值");
+            if (!string.Equals(ComputeSha256(zipPath), expected,
+                StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("更新包校验失败");
 
             lock (gate)
             {
@@ -344,6 +375,40 @@ namespace _801CoursewareUploader
             using (Stream stream = response.GetResponseStream())
             using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
                 return reader.ReadToEnd();
+        }
+
+        private static string ReadString(Dictionary<string, object> data, string key)
+        {
+            object value;
+            if (data == null || !data.TryGetValue(key, out value) || value == null)
+                return "";
+            return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
+        }
+
+        private static string ComputeSha256(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream stream = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(stream);
+                StringBuilder builder = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++)
+                    builder.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
+                return builder.ToString();
+            }
+        }
+
+        private static bool IsSha256(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 64) return false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                    (c >= 'A' && c <= 'F');
+                if (!hex) return false;
+            }
+            return true;
         }
 
         private static bool IsTrustedDownload(string value)
