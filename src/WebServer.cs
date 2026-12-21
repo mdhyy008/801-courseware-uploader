@@ -88,7 +88,6 @@ namespace _801CoursewareUploader
         public bool LanMode { get; private set; }
         public int Port { get; private set; }
         public string LastError { get; private set; }
-        public Action ShutdownRequested;
 
         public WebServer(FileCatalog catalog, UploadManager uploads, WebAuth auth)
         {
@@ -242,6 +241,13 @@ namespace _801CoursewareUploader
                 return;
             }
 
+            if (string.Equals(path, "/screen", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(path, "/screen.html", StringComparison.OrdinalIgnoreCase))
+            {
+                ServeAsset(context, "web/screen.html");
+                return;
+            }
+
             if (path.StartsWith("/api/", StringComparison.OrdinalIgnoreCase))
             {
                 RouteApi(context, path, method);
@@ -259,6 +265,26 @@ namespace _801CoursewareUploader
                 HandleStatus(context);
                 return;
             }
+            if (string.Equals(path, "/api/audio", StringComparison.OrdinalIgnoreCase) && method == "GET")
+            {
+                WriteJson(context, 200, SystemStatus.AudioControl());
+                return;
+            }
+            if (string.Equals(path, "/api/audio/device", StringComparison.OrdinalIgnoreCase) && method == "POST")
+            {
+                HandleAudioDevice(context);
+                return;
+            }
+            if (string.Equals(path, "/api/audio/mute", StringComparison.OrdinalIgnoreCase) && method == "POST")
+            {
+                HandleAudioMute(context);
+                return;
+            }
+            if (string.Equals(path, "/api/audio/volume", StringComparison.OrdinalIgnoreCase) && method == "POST")
+            {
+                HandleAudioVolume(context);
+                return;
+            }
             if (string.Equals(path, "/api/update/check", StringComparison.OrdinalIgnoreCase) && method == "GET")
             {
                 HandleUpdateCheck(context);
@@ -267,11 +293,6 @@ namespace _801CoursewareUploader
             if (string.Equals(path, "/api/update/apply", StringComparison.OrdinalIgnoreCase) && method == "POST")
             {
                 HandleUpdateApply(context);
-                return;
-            }
-            if (string.Equals(path, "/api/update/status", StringComparison.OrdinalIgnoreCase) && method == "GET")
-            {
-                HandleUpdateStatus(context);
                 return;
             }
             if (string.Equals(path, "/api/qrcode", StringComparison.OrdinalIgnoreCase) && method == "GET")
@@ -347,6 +368,16 @@ namespace _801CoursewareUploader
                     return;
                 }
                 HandleScreenElevate(context);
+                return;
+            }
+            if (string.Equals(path, "/api/screen/displaymode", StringComparison.OrdinalIgnoreCase) && method == "POST")
+            {
+                if (!ScreenEnabled)
+                {
+                    WriteJson(context, 403, new { error = "屏幕控制已关闭" });
+                    return;
+                }
+                HandleScreenDisplayMode(context);
                 return;
             }
             if (string.Equals(path, "/api/screen/quality", StringComparison.OrdinalIgnoreCase) &&
@@ -583,6 +614,33 @@ namespace _801CoursewareUploader
             });
         }
 
+        private void HandleAudioDevice(HttpListenerContext context)
+        {
+            AudioDeviceRequest request = ParseJson<AudioDeviceRequest>(context.Request);
+            string error = null;
+            bool ok = request != null && SystemStatus.SetDefaultAudioDevice(request.Id, out error);
+            if (request == null) error = "请求无效";
+            WriteJson(context, ok ? 200 : 409, new { ok = ok, error = error });
+        }
+
+        private void HandleAudioMute(HttpListenerContext context)
+        {
+            AudioMuteRequest request = ParseJson<AudioMuteRequest>(context.Request);
+            string error = null;
+            bool ok = request != null && SystemStatus.SetAudioMute(request.Muted, out error);
+            if (request == null) error = "请求无效";
+            WriteJson(context, ok ? 200 : 409, new { ok = ok, error = error });
+        }
+
+        private void HandleAudioVolume(HttpListenerContext context)
+        {
+            AudioVolumeRequest request = ParseJson<AudioVolumeRequest>(context.Request);
+            string error = null;
+            bool ok = request != null && SystemStatus.SetAudioVolume(request.Volume, out error);
+            if (request == null) error = "请求无效";
+            WriteJson(context, ok ? 200 : 409, new { ok = ok, error = error });
+        }
+
         private void HandleUpdateCheck(HttpListenerContext context)
         {
             bool force = string.Equals(Query(context, "force"), "1", StringComparison.Ordinal);
@@ -593,13 +651,8 @@ namespace _801CoursewareUploader
         private void HandleUpdateApply(HttpListenerContext context)
         {
             string error;
-            bool ok = UpdateService.BeginApply(ShutdownRequested, out error);
+            bool ok = UpdaterLauncher.Launch(false, null, out error);
             WriteJson(context, ok ? 200 : 409, new { ok = ok, error = error });
-        }
-
-        private void HandleUpdateStatus(HttpListenerContext context)
-        {
-            WriteJson(context, 200, UpdatePayload());
         }
 
         private static object UpdatePayload()
@@ -609,11 +662,11 @@ namespace _801CoursewareUploader
                 current = UpdateService.CurrentVersionText,
                 latest = UpdateService.LatestVersionText,
                 hasUpdate = UpdateService.HasUpdate,
-                url = UpdateService.DownloadUrlText,
-                state = UpdateService.StateText,
-                progress = UpdateService.ProgressPercent,
-                error = UpdateService.CheckErrorText,
-                applyError = UpdateService.ApplyErrorText
+                changelog = UpdateService.ChangelogText,
+                fileSize = UpdateService.FileSize,
+                downloadType = UpdateService.DownloadTypeText,
+                message = UpdateService.MessageText,
+                error = UpdateService.CheckErrorText
             };
         }
 
@@ -1530,6 +1583,29 @@ namespace _801CoursewareUploader
                 }
             }
             WriteJson(context, 200, new { quality = ScreenControl.JpegQuality });
+        }
+
+        private void HandleScreenDisplayMode(HttpListenerContext context)
+        {
+            ScreenDisplayModeRequest request = ParseJson<ScreenDisplayModeRequest>(context.Request);
+            string mode = request != null && request.Mode != null
+                ? request.Mode.Trim().ToLowerInvariant() : "";
+            string error;
+            bool ok;
+            if (mode == "clone")
+            {
+                ok = DisplayMode.SetClone(out error);
+            }
+            else if (mode == "extend")
+            {
+                ok = DisplayMode.SetExtend(out error);
+            }
+            else
+            {
+                WriteJson(context, 400, new { ok = false, error = "未知模式" });
+                return;
+            }
+            WriteJson(context, ok ? 200 : 409, new { ok = ok, error = error });
         }
 
         private void HandleScreenOptions(HttpListenerContext context)
@@ -2868,6 +2944,8 @@ namespace _801CoursewareUploader
                 resource = "web/login.html";
             else if (string.Equals(path, "/manual.html", StringComparison.OrdinalIgnoreCase))
                 resource = "web/manual.html";
+            else if (string.Equals(path, "/screen.html", StringComparison.OrdinalIgnoreCase))
+                resource = "web/screen.html";
 
             if (resource == null) return false;
             ServeAsset(context, resource);
@@ -2928,6 +3006,7 @@ namespace _801CoursewareUploader
             byte[] data = Encoding.UTF8.GetBytes(json.Serialize(payload));
             context.Response.StatusCode = status;
             context.Response.ContentType = "application/json; charset=utf-8";
+            context.Response.AddHeader("Cache-Control", "no-store");
             context.Response.ContentLength64 = data.Length;
             context.Response.OutputStream.Write(data, 0, data.Length);
         }

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -15,8 +18,119 @@ namespace _801CoursewareUploader
                 display = DisplayInfo(),
                 fullscreen = FullscreenInfo(),
                 perf = PerfInfo(),
-                audio = AudioInfo()
+                audio = AudioInfo(),
+                network = NetworkInfo()
             };
+        }
+
+        public static object NetworkInfo()
+        {
+            List<object> adapters = new List<object>();
+            try
+            {
+                NetworkInterface[] interfaces = NetworkInterface.GetAllNetworkInterfaces();
+                for (int i = 0; i < interfaces.Length; i++)
+                {
+                    NetworkInterface ni = interfaces[i];
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    IPInterfaceProperties properties;
+                    try
+                    {
+                        properties = ni.GetIPProperties();
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+
+                    string ipv4 = "";
+                    string mask = "";
+                    foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
+                    {
+                        if (address.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        string text = address.Address.ToString();
+                        if (text.StartsWith("169.254.")) continue;
+                        ipv4 = text;
+                        try
+                        {
+                            if (address.IPv4Mask != null) mask = address.IPv4Mask.ToString();
+                        }
+                        catch
+                        {
+                        }
+                        break;
+                    }
+                    if (ipv4.Length == 0) continue;
+
+                    string gateway = "";
+                    foreach (GatewayIPAddressInformation entry in properties.GatewayAddresses)
+                    {
+                        if (entry.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        gateway = entry.Address.ToString();
+                        break;
+                    }
+
+                    List<string> dns = new List<string>();
+                    foreach (IPAddress address in properties.DnsAddresses)
+                    {
+                        if (address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        dns.Add(address.ToString());
+                    }
+
+                    string mac = "";
+                    try
+                    {
+                        byte[] bytes = ni.GetPhysicalAddress().GetAddressBytes();
+                        if (bytes.Length > 0)
+                        {
+                            string[] parts = new string[bytes.Length];
+                            for (int j = 0; j < bytes.Length; j++) parts[j] = bytes[j].ToString("X2");
+                            mac = string.Join("-", parts);
+                        }
+                    }
+                    catch
+                    {
+                    }
+
+                    string type = "其他";
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211) type = "无线";
+                    else if (ni.NetworkInterfaceType == NetworkInterfaceType.Ethernet ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.GigabitEthernet ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetT ||
+                        ni.NetworkInterfaceType == NetworkInterfaceType.FastEthernetFx)
+                        type = "有线";
+
+                    string speed = "";
+                    try
+                    {
+                        long bps = ni.Speed;
+                        if (bps >= 1000000000) speed = (bps / 1000000000.0).ToString("0.#") + " Gbps";
+                        else if (bps > 0) speed = (bps / 1000000.0).ToString("0") + " Mbps";
+                    }
+                    catch
+                    {
+                    }
+
+                    adapters.Add(new
+                    {
+                        name = ni.Name,
+                        description = ni.Description,
+                        type = type,
+                        ipv4 = ipv4,
+                        mask = mask,
+                        gateway = gateway,
+                        mac = mac,
+                        dns = string.Join(", ", dns.ToArray()),
+                        dhcp = properties.DhcpServerAddresses.Count > 0,
+                        speed = speed
+                    });
+                }
+            }
+            catch
+            {
+            }
+            return adapters;
         }
 
         private static object DisplayInfo()
@@ -230,65 +344,15 @@ namespace _801CoursewareUploader
         {
             IMMDeviceEnumerator enumerator = null;
             IMMDevice device = null;
-            IPropertyStore store = null;
-            IAudioEndpointVolume volume = null;
             try
             {
                 enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
-                int hr = enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device);
-                if (hr != 0 || device == null) return null;
-
-                string name = "";
-                try
-                {
-                    hr = device.OpenPropertyStore(STGM_READ, out store);
-                    if (hr == 0 && store != null)
-                    {
-                        PROPERTYKEY key = PKEY_Device_FriendlyName;
-                        PROPVARIANT value;
-                        hr = store.GetValue(ref key, out value);
-                        if (hr == 0)
-                        {
-                            try
-                            {
-                                if (value.vt == VT_LPWSTR && value.data != IntPtr.Zero)
-                                    name = Marshal.PtrToStringUni(value.data);
-                            }
-                            finally
-                            {
-                                PropVariantClear(ref value);
-                            }
-                        }
-                    }
-                }
-                catch
-                {
-                }
-
-                bool muted = false;
-                int level = -1;
-                try
-                {
-                    Guid iid = IID_IAudioEndpointVolume;
-                    object instance;
-                    hr = device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out instance);
-                    if (hr == 0)
-                    {
-                        volume = instance as IAudioEndpointVolume;
-                        if (volume != null)
-                        {
-                            bool mute;
-                            if (volume.GetMute(out mute) == 0) muted = mute;
-                            float scalar;
-                            if (volume.GetMasterVolumeLevelScalar(out scalar) == 0)
-                                level = (int)Math.Round(scalar * 100f);
-                        }
-                    }
-                }
-                catch
-                {
-                }
-
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device) != 0 ||
+                    device == null) return null;
+                string name = FriendlyName(device);
+                bool muted;
+                int level;
+                AudioLevels(out muted, out level);
                 return new { device = name ?? "", muted = muted, volume = level };
             }
             catch
@@ -297,10 +361,263 @@ namespace _801CoursewareUploader
             }
             finally
             {
-                ReleaseCom(store);
+                ReleaseCom(device);
+                ReleaseCom(enumerator);
+            }
+        }
+
+        public static object AudioControl()
+        {
+            List<object> devices = new List<object>();
+            string defaultId = "";
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IMMDeviceCollection collection = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device) == 0 &&
+                    device != null)
+                {
+                    defaultId = DeviceId(device);
+                }
+                if (enumerator.EnumAudioEndpoints(EDataFlowRender, DEVICE_STATE_ACTIVE, out collection) == 0 &&
+                    collection != null)
+                {
+                    uint count;
+                    if (collection.GetCount(out count) == 0)
+                    {
+                        for (uint i = 0; i < count; i++)
+                        {
+                            IMMDevice item = null;
+                            try
+                            {
+                                if (collection.Item(i, out item) != 0 || item == null) continue;
+                                string id = DeviceId(item);
+                                devices.Add(new
+                                {
+                                    id = id,
+                                    name = FriendlyName(item),
+                                    isDefault = id.Length > 0 && id == defaultId
+                                });
+                            }
+                            finally
+                            {
+                                ReleaseCom(item);
+                            }
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                ReleaseCom(collection);
+                ReleaseCom(device);
+                ReleaseCom(enumerator);
+            }
+
+            bool muted;
+            int level;
+            AudioLevels(out muted, out level);
+            return new { devices = devices, defaultId = defaultId, muted = muted, volume = level };
+        }
+
+        public static bool SetDefaultAudioDevice(string id, out string error)
+        {
+            if (string.IsNullOrEmpty(id))
+            {
+                error = "未选择音频设备";
+                return false;
+            }
+            IPolicyConfig policy = null;
+            try
+            {
+                object instance = Activator.CreateInstance(Type.GetTypeFromCLSID(IID_PolicyConfigClient));
+                policy = instance as IPolicyConfig;
+                if (policy == null)
+                {
+                    error = "无法打开音频策略";
+                    return false;
+                }
+                for (int role = 0; role <= 2; role++)
+                {
+                    if (policy.SetDefaultEndpoint(id, role) != 0)
+                    {
+                        error = "切换默认音频设备失败";
+                        return false;
+                    }
+                }
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                ReleaseCom(policy);
+            }
+        }
+
+        public static bool SetAudioMute(bool mute, out string error)
+        {
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioEndpointVolume volume = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device) != 0 ||
+                    device == null)
+                {
+                    error = "未找到音频输出设备";
+                    return false;
+                }
+                volume = OpenVolume(device);
+                if (volume == null || volume.SetMute(mute, Guid.Empty) != 0)
+                {
+                    error = "设置静音失败";
+                    return false;
+                }
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
                 ReleaseCom(volume);
                 ReleaseCom(device);
                 ReleaseCom(enumerator);
+            }
+        }
+
+        public static bool SetAudioVolume(int percent, out string error)
+        {
+            if (percent < 0) percent = 0;
+            if (percent > 100) percent = 100;
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioEndpointVolume volume = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device) != 0 ||
+                    device == null)
+                {
+                    error = "未找到音频输出设备";
+                    return false;
+                }
+                volume = OpenVolume(device);
+                if (volume == null || volume.SetMasterVolumeLevelScalar(percent / 100f, Guid.Empty) != 0)
+                {
+                    error = "设置音量失败";
+                    return false;
+                }
+                error = null;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+            finally
+            {
+                ReleaseCom(volume);
+                ReleaseCom(device);
+                ReleaseCom(enumerator);
+            }
+        }
+
+        private static IAudioEndpointVolume OpenVolume(IMMDevice device)
+        {
+            Guid iid = IID_IAudioEndpointVolume;
+            object instance;
+            int hr = device.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out instance);
+            return hr == 0 ? instance as IAudioEndpointVolume : null;
+        }
+
+        private static void AudioLevels(out bool muted, out int level)
+        {
+            muted = false;
+            level = -1;
+            IMMDeviceEnumerator enumerator = null;
+            IMMDevice device = null;
+            IAudioEndpointVolume volume = null;
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                if (enumerator.GetDefaultAudioEndpoint(EDataFlowRender, ERoleConsole, out device) != 0 ||
+                    device == null) return;
+                volume = OpenVolume(device);
+                if (volume == null) return;
+                bool mute;
+                if (volume.GetMute(out mute) == 0) muted = mute;
+                float scalar;
+                if (volume.GetMasterVolumeLevelScalar(out scalar) == 0)
+                    level = (int)Math.Round(scalar * 100f);
+            }
+            catch
+            {
+            }
+            finally
+            {
+                ReleaseCom(volume);
+                ReleaseCom(device);
+                ReleaseCom(enumerator);
+            }
+        }
+
+        private static string DeviceId(IMMDevice device)
+        {
+            IntPtr pointer;
+            if (device.GetId(out pointer) != 0 || pointer == IntPtr.Zero) return "";
+            try
+            {
+                return Marshal.PtrToStringUni(pointer) ?? "";
+            }
+            finally
+            {
+                Marshal.FreeCoTaskMem(pointer);
+            }
+        }
+
+        private static string FriendlyName(IMMDevice device)
+        {
+            IPropertyStore store = null;
+            try
+            {
+                if (device.OpenPropertyStore(STGM_READ, out store) != 0 || store == null) return "";
+                PROPERTYKEY key = PKEY_Device_FriendlyName;
+                PROPVARIANT value;
+                if (store.GetValue(ref key, out value) != 0) return "";
+                try
+                {
+                    return value.vt == VT_LPWSTR && value.data != IntPtr.Zero
+                        ? Marshal.PtrToStringUni(value.data) ?? ""
+                        : "";
+                }
+                finally
+                {
+                    PropVariantClear(ref value);
+                }
+            }
+            catch
+            {
+                return "";
+            }
+            finally
+            {
+                ReleaseCom(store);
             }
         }
 
@@ -318,12 +635,16 @@ namespace _801CoursewareUploader
         private const int WS_MAXIMIZE = 0x01000000;
         private const int EDataFlowRender = 0;
         private const int ERoleConsole = 0;
+        private const int DEVICE_STATE_ACTIVE = 1;
         private const int STGM_READ = 0;
         private const int CLSCTX_ALL = 23;
         private const short VT_LPWSTR = 31;
 
         private static readonly Guid IID_IAudioEndpointVolume =
             new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+
+        private static readonly Guid IID_PolicyConfigClient =
+            new Guid("870af99c-171d-4f9e-af0d-e63df40c2bc9");
 
         private static readonly PROPERTYKEY PKEY_Device_FriendlyName = new PROPERTYKEY
         {
@@ -495,10 +816,70 @@ namespace _801CoursewareUploader
         private interface IMMDeviceEnumerator
         {
             [PreserveSig]
-            int EnumAudioEndpoints(int dataFlow, int stateMask, out IntPtr devices);
+            int EnumAudioEndpoints(int dataFlow, int stateMask, out IMMDeviceCollection devices);
 
             [PreserveSig]
             int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice device);
+        }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E")]
+        private interface IMMDeviceCollection
+        {
+            [PreserveSig]
+            int GetCount(out uint count);
+
+            [PreserveSig]
+            int Item(uint index, out IMMDevice device);
+        }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("f8679f50-850a-41cf-9c72-430f290290c8")]
+        private interface IPolicyConfig
+        {
+            [PreserveSig]
+            int GetMixFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, out IntPtr format);
+
+            [PreserveSig]
+            int GetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId,
+                [MarshalAs(UnmanagedType.Bool)] bool defaultFormat, out IntPtr format);
+
+            [PreserveSig]
+            int ResetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId);
+
+            [PreserveSig]
+            int SetDeviceFormat([MarshalAs(UnmanagedType.LPWStr)] string deviceId, IntPtr endPointFormat,
+                IntPtr mixFormat);
+
+            [PreserveSig]
+            int GetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string deviceId,
+                [MarshalAs(UnmanagedType.Bool)] bool defaultPeriod, out ulong defaultPeriodValue,
+                out ulong minimumPeriod);
+
+            [PreserveSig]
+            int SetProcessingPeriod([MarshalAs(UnmanagedType.LPWStr)] string deviceId, ref ulong period);
+
+            [PreserveSig]
+            int GetShareMode([MarshalAs(UnmanagedType.LPWStr)] string deviceId, out int mode);
+
+            [PreserveSig]
+            int SetShareMode([MarshalAs(UnmanagedType.LPWStr)] string deviceId, ref int mode);
+
+            [PreserveSig]
+            int GetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId, ref PROPERTYKEY key,
+                out PROPVARIANT value);
+
+            [PreserveSig]
+            int SetPropertyValue([MarshalAs(UnmanagedType.LPWStr)] string deviceId, ref PROPERTYKEY key,
+                ref PROPVARIANT value);
+
+            [PreserveSig]
+            int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int role);
+
+            [PreserveSig]
+            int SetEndpointVisibility([MarshalAs(UnmanagedType.LPWStr)] string deviceId, int visible);
         }
 
         [ComImport]

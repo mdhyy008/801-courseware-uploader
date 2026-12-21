@@ -49,6 +49,26 @@ namespace _801CoursewareUploader
         public int RtcBitrate { get; set; }
     }
 
+    public sealed class ScreenDisplayModeRequest
+    {
+        public string Mode { get; set; }
+    }
+
+    public sealed class AudioDeviceRequest
+    {
+        public string Id { get; set; }
+    }
+
+    public sealed class AudioMuteRequest
+    {
+        public bool Muted { get; set; }
+    }
+
+    public sealed class AudioVolumeRequest
+    {
+        public int Volume { get; set; }
+    }
+
     public sealed class AppConfig
     {
         public int Port { get; set; }

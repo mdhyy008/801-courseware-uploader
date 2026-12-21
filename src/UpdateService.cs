@@ -1,61 +1,48 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Globalization;
 using System.IO;
-using System.IO.Compression;
 using System.Net;
+using System.Net.Cache;
 using System.Reflection;
-using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace _801CoursewareUploader
 {
     internal static class UpdateService
     {
-        private const string VersionUrl = "https://801.mdhyy.cn/downloads/801CoursewareUploader-version.json";
-        private const string ExeName = "801CoursewareUploader.exe";
+        private const string ApiUrl = "https://dl.api.mdhyy.cn/api/v1/update";
+        private const string AppKey = "801-courseware-uploader";
+        private const string Platform = "windows";
 
         private static readonly object gate = new object();
         private static readonly JavaScriptSerializer serializer = new JavaScriptSerializer();
 
         private static string latest = "";
-        private static string download = "";
-        private static string downloadSha = "";
+        private static string downloadType = "";
+        private static string changelog = "";
+        private static long fileSize;
+        private static string message = "";
         private static string checkError = "";
+        private static bool hasUpdate;
         private static DateTime checkedAt = DateTime.MinValue;
-
-        private static string state = "idle";
-        private static int progress;
-        private static string applyError = "";
-
-        private const string UpdaterScript =
-            "param([int]$TargetPid, [string]$AppDir, [string]$SrcDir, [string]$ZipPath, [string]$ExeName, [string]$Arguments)\n" +
-            "$ErrorActionPreference = 'SilentlyContinue'\n" +
-            "for ($i = 0; $i -lt 240; $i++) {\n" +
-            "    if (-not (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue)) { break }\n" +
-            "    Start-Sleep -Milliseconds 500\n" +
-            "}\n" +
-            "Start-Sleep -Milliseconds 1200\n" +
-            "for ($i = 0; $i -lt 20; $i++) {\n" +
-            "    Copy-Item -Path (Join-Path $SrcDir '*') -Destination $AppDir -Force -Recurse -ErrorAction SilentlyContinue\n" +
-            "    if (Test-Path (Join-Path $AppDir $ExeName)) { break }\n" +
-            "    Start-Sleep -Milliseconds 500\n" +
-            "}\n" +
-            "Start-Process -FilePath (Join-Path $AppDir $ExeName) -WorkingDirectory $AppDir -ArgumentList $Arguments\n" +
-            "Start-Sleep -Milliseconds 800\n" +
-            "Remove-Item -LiteralPath $SrcDir -Recurse -Force -ErrorAction SilentlyContinue\n" +
-            "Remove-Item -LiteralPath $ZipPath -Force -ErrorAction SilentlyContinue\n" +
-            "Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue\n";
+        private static DateTime retryAfterAt = DateTime.MinValue;
 
         public static string CurrentVersionText
         {
             get
             {
-                Version version = CurrentVersionObject;
-                return version.Major + "." + version.Minor + "." + version.Build;
+                try
+                {
+                    Version version = Assembly.GetExecutingAssembly().GetName().Version;
+                    if (version == null) return "";
+                    return version.Major + "." + version.Minor + "." + version.Build;
+                }
+                catch
+                {
+                    return "";
+                }
             }
         }
 
@@ -64,9 +51,24 @@ namespace _801CoursewareUploader
             get { lock (gate) return latest; }
         }
 
-        public static string DownloadUrlText
+        public static string ChangelogText
         {
-            get { lock (gate) return download; }
+            get { lock (gate) return changelog; }
+        }
+
+        public static long FileSize
+        {
+            get { lock (gate) return fileSize; }
+        }
+
+        public static string DownloadTypeText
+        {
+            get { lock (gate) return downloadType; }
+        }
+
+        public static string MessageText
+        {
+            get { lock (gate) return message; }
         }
 
         public static string CheckErrorText
@@ -76,46 +78,7 @@ namespace _801CoursewareUploader
 
         public static bool HasUpdate
         {
-            get { lock (gate) return HasUpdateLocked(); }
-        }
-
-        public static string StateText
-        {
-            get { lock (gate) return state; }
-        }
-
-        public static int ProgressPercent
-        {
-            get { lock (gate) return progress; }
-        }
-
-        public static string ApplyErrorText
-        {
-            get { lock (gate) return applyError; }
-        }
-
-        private static Version CurrentVersionObject
-        {
-            get
-            {
-                try
-                {
-                    Version version = Assembly.GetExecutingAssembly().GetName().Version;
-                    return version ?? new Version(0, 0, 0, 0);
-                }
-                catch
-                {
-                    return new Version(0, 0, 0, 0);
-                }
-            }
-        }
-
-        private static bool HasUpdateLocked()
-        {
-            if (string.IsNullOrEmpty(latest)) return false;
-            Version remote;
-            if (!Version.TryParse(latest, out remote)) return false;
-            return remote.CompareTo(CurrentVersionObject) > 0;
+            get { lock (gate) return hasUpdate; }
         }
 
         public static void Refresh(bool force)
@@ -124,245 +87,115 @@ namespace _801CoursewareUploader
             {
                 if (!force && checkedAt != DateTime.MinValue &&
                     (DateTime.UtcNow - checkedAt).TotalMinutes < 20) return;
+                if (retryAfterAt > DateTime.UtcNow) return;
                 checkedAt = DateTime.UtcNow;
             }
 
-            string json = null;
+            string url = ApiUrl +
+                "?app=" + Uri.EscapeDataString(AppKey) +
+                "&platform=" + Uri.EscapeDataString(Platform) +
+                "&version=" + Uri.EscapeDataString(CurrentVersionText);
+
+            int status = 0;
+            string retryAfter = null;
+            string body = null;
             string error = null;
             try
             {
-                string url = VersionUrl + "?t=" + ((long)(DateTime.UtcNow -
-                    new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds)
-                    .ToString(CultureInfo.InvariantCulture);
-                json = FetchText(url);
+                body = FetchText(url, out status, out retryAfter);
             }
-            catch (Exception ex)
+            catch (Exception)
             {
-                error = ex.Message;
+                error = "检查失败";
             }
 
+            bool nextHas = false;
             string nextLatest = "";
-            string nextUrl = "";
-            string nextSha = "";
-            if (json != null)
+            string nextType = "";
+            string nextLog = "";
+            long nextSize = 0;
+            string nextMessage = "";
+            string nextError = error;
+            DateTime nextRetry = DateTime.MinValue;
+
+            if (body != null)
             {
-                try
+                if (status == 200)
                 {
-                    Dictionary<string, object> data =
-                        serializer.Deserialize<Dictionary<string, object>>(json);
-                    nextLatest = ReadString(data, "version").Trim();
-                    nextUrl = ReadString(data, "downloadUrl").Trim();
-                    nextSha = ReadString(data, "sha256").Trim();
+                    try
+                    {
+                        Dictionary<string, object> data =
+                            serializer.Deserialize<Dictionary<string, object>>(body);
+                        nextHas = ReadBool(data, "has_update");
+                        nextLatest = ReadString(data, "latest_version").Trim();
+                        nextLog = ReadString(data, "changelog").Trim();
+                        nextSize = ReadLong(data, "file_size");
+                        string sha = ReadString(data, "sha256").Trim();
+                        string type = ReadString(data, "download_type").Trim();
+                        string dl = ReadString(data, "download_url").Trim();
+                        nextMessage = ReadString(data, "message").Trim();
 
-                    Version parsed;
-                    if (!Version.TryParse(nextLatest, out parsed)) nextLatest = "";
+                        if (nextHas)
+                        {
+                            Uri relative;
+                            if (dl.Length > 0 && Uri.TryCreate(dl, UriKind.Relative, out relative))
+                                dl = new Uri(new Uri(ApiUrl), relative).AbsoluteUri;
 
-                    Uri relative;
-                    if (nextUrl.Length > 0 && Uri.TryCreate(nextUrl, UriKind.Relative, out relative))
-                        nextUrl = new Uri(new Uri(VersionUrl), nextUrl).AbsoluteUri;
-                    if (nextUrl.Length > 0 && !IsTrustedDownload(nextUrl)) nextUrl = "";
+                            if (!IsHttpsUrl(dl) || nextLatest.Length == 0)
+                            {
+                                nextHas = false;
+                                nextError = "更新信息无效";
+                            }
+                            else if (type == "third_party")
+                            {
+                                nextType = "third_party";
+                                nextError = "";
+                            }
+                            else if (IsSha256(sha) && IsTrustedDownload(dl))
+                            {
+                                nextType = "direct";
+                                nextError = "";
+                            }
+                            else
+                            {
+                                nextHas = false;
+                                nextError = "下载地址无效";
+                            }
+                        }
+                    }
+                    catch
+                    {
+                        nextHas = false;
+                        nextError = "更新信息异常";
+                    }
                 }
-                catch
+                else if (status == 429)
                 {
-                    nextLatest = "";
-                    nextUrl = "";
-                    nextSha = "";
-                }
-            }
-
-            lock (gate)
-            {
-                if (nextLatest.Length > 0)
-                {
-                    latest = nextLatest;
-                    download = nextUrl;
-                    downloadSha = nextUrl.Length > 0 && IsSha256(nextSha)
-                        ? nextSha.ToLowerInvariant() : "";
-                    checkError = nextUrl.Length == 0 ? "下载地址无效" : "";
+                    int seconds = RetryAfterSeconds(retryAfter, 60);
+                    if (seconds > 3600) seconds = 3600;
+                    nextRetry = DateTime.UtcNow.AddSeconds(seconds);
+                    nextError = "请求太频繁";
                 }
                 else
                 {
-                    checkError = error ?? "检查失败";
+                    nextError = StatusError(status, body);
                 }
             }
-        }
-
-        public static bool BeginApply(Action shutdown, out string error)
-        {
-            error = null;
-            string url;
-            lock (gate)
-            {
-                if (state == "downloading" || state == "extracting" || state == "restarting")
-                {
-                    error = "正在更新";
-                    return false;
-                }
-                if (!HasUpdateLocked())
-                {
-                    error = "已是最新版本";
-                    return false;
-                }
-                if (string.IsNullOrEmpty(download))
-                {
-                    error = "更新地址无效";
-                    return false;
-                }
-                url = download;
-                state = "downloading";
-                progress = 0;
-                applyError = "";
-            }
-
-            Thread thread = new Thread(delegate()
-            {
-                try
-                {
-                    RunApply(url, shutdown);
-                }
-                catch (Exception ex)
-                {
-                    lock (gate)
-                    {
-                        state = "error";
-                        applyError = ex.Message;
-                    }
-                }
-            });
-            thread.IsBackground = true;
-            thread.Name = "UpdateApply";
-            thread.Start();
-            return true;
-        }
-
-        private static void RunApply(string url, Action shutdown)
-        {
-            string work = AppPaths.UpdateDir;
-            Directory.CreateDirectory(work);
-
-            string newDir = Path.Combine(work, "new");
-            if (Directory.Exists(newDir))
-            {
-                try { Directory.Delete(newDir, true); }
-                catch { }
-            }
-            Directory.CreateDirectory(newDir);
-
-            string zipPath = Path.Combine(work, "pkg.zip");
-            try { if (File.Exists(zipPath)) File.Delete(zipPath); }
-            catch { }
-
-            DownloadFile(url, zipPath);
-
-            string expected;
-            lock (gate) expected = downloadSha;
-            if (!IsSha256(expected))
-                throw new InvalidOperationException("更新信息缺少校验值");
-            if (!string.Equals(ComputeSha256(zipPath), expected,
-                StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("更新包校验失败");
 
             lock (gate)
             {
-                state = "extracting";
-                progress = 100;
-            }
-
-            bool hasExe = false;
-            using (ZipArchive archive = ZipFile.OpenRead(zipPath))
-            {
-                foreach (ZipArchiveEntry entry in archive.Entries)
-                {
-                    string name = entry.FullName.Replace('\\', '/');
-                    if (name.Length == 0) continue;
-                    if (name.IndexOf("..", StringComparison.Ordinal) >= 0 ||
-                        name.StartsWith("/") || name.IndexOf(':') >= 0)
-                        throw new InvalidOperationException("更新包路径异常");
-                    if (string.Equals(name, ExeName, StringComparison.OrdinalIgnoreCase)) hasExe = true;
-                    if (name.EndsWith("/"))
-                    {
-                        Directory.CreateDirectory(Path.Combine(newDir,
-                            name.Replace('/', Path.DirectorySeparatorChar)));
-                        continue;
-                    }
-                    string target = Path.Combine(newDir, name.Replace('/', Path.DirectorySeparatorChar));
-                    string parent = Path.GetDirectoryName(target);
-                    if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
-                    entry.ExtractToFile(target, true);
-                }
-            }
-            if (!hasExe) throw new InvalidOperationException("更新包缺少主程序");
-
-            Version packageVersion = null;
-            try
-            {
-                FileVersionInfo info = FileVersionInfo.GetVersionInfo(Path.Combine(newDir, ExeName));
-                if (!string.IsNullOrEmpty(info.FileVersion)) Version.TryParse(info.FileVersion, out packageVersion);
-            }
-            catch
-            {
-            }
-            if (packageVersion == null || packageVersion.CompareTo(CurrentVersionObject) <= 0)
-                throw new InvalidOperationException("更新包版本无效");
-
-            string scriptPath = Path.Combine(work, "updater.ps1");
-            File.WriteAllText(scriptPath, UpdaterScript, new UTF8Encoding(true));
-
-            string powershell = Path.Combine(Environment.SystemDirectory,
-                @"WindowsPowerShell\v1.0\powershell.exe");
-            ProcessStartInfo info2 = new ProcessStartInfo();
-            info2.FileName = powershell;
-            info2.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" +
-                scriptPath + "\" -TargetPid " + Process.GetCurrentProcess().Id.ToString() +
-                " -AppDir \"" + AppPaths.BaseDir + "\" -SrcDir \"" + newDir +
-                "\" -ZipPath \"" + zipPath + "\" -ExeName \"" + ExeName +
-                "\" -Arguments \"--restarted\"";
-            info2.UseShellExecute = false;
-            info2.CreateNoWindow = true;
-            Process.Start(info2);
-
-            lock (gate)
-            {
-                state = "restarting";
-                progress = 100;
-            }
-            Thread.Sleep(900);
-            if (shutdown != null)
-            {
-                try { shutdown(); }
-                catch { }
+                hasUpdate = nextHas;
+                latest = nextLatest;
+                downloadType = nextType;
+                changelog = nextLog;
+                fileSize = nextSize;
+                message = nextMessage;
+                checkError = nextError;
+                retryAfterAt = nextRetry;
             }
         }
 
-        private static void DownloadFile(string url, string target)
-        {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
-            request.Method = "GET";
-            request.UserAgent = "801CoursewareUploader";
-            request.Timeout = 30000;
-            request.ReadWriteTimeout = 60000;
-            request.AllowAutoRedirect = true;
-            using (WebResponse response = request.GetResponse())
-            using (Stream input = response.GetResponseStream())
-            using (FileStream output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None))
-            {
-                long total = response.ContentLength;
-                byte[] buffer = new byte[64 * 1024];
-                long done = 0;
-                int read;
-                while ((read = input.Read(buffer, 0, buffer.Length)) > 0)
-                {
-                    output.Write(buffer, 0, read);
-                    done += read;
-                    int percent = total > 0 ? (int)(done * 100 / total) : 0;
-                    lock (gate) progress = percent > 99 ? 99 : percent;
-                }
-            }
-            lock (gate) progress = 100;
-        }
-
-        private static string FetchText(string url)
+        private static string FetchText(string url, out int status, out string retryAfter)
         {
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
@@ -371,10 +204,67 @@ namespace _801CoursewareUploader
             request.Timeout = 15000;
             request.ReadWriteTimeout = 20000;
             request.AllowAutoRedirect = true;
-            using (WebResponse response = request.GetResponse())
-            using (Stream stream = response.GetResponseStream())
-            using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
-                return reader.ReadToEnd();
+            request.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
+            try
+            {
+                using (WebResponse response = request.GetResponse())
+                {
+                    HttpWebResponse http = (HttpWebResponse)response;
+                    status = (int)http.StatusCode;
+                    retryAfter = http.Headers["Retry-After"];
+                    using (Stream stream = http.GetResponseStream())
+                    using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                        return reader.ReadToEnd();
+                }
+            }
+            catch (WebException ex)
+            {
+                HttpWebResponse response = ex.Response as HttpWebResponse;
+                if (response == null) throw;
+                status = (int)response.StatusCode;
+                retryAfter = response.Headers["Retry-After"];
+                using (Stream stream = response.GetResponseStream())
+                using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
+                    return reader.ReadToEnd();
+            }
+        }
+
+        private static string StatusError(int status, string body)
+        {
+            string text = (body ?? "").Trim();
+            if (text.Length > 0 && text[0] == '{')
+            {
+                try
+                {
+                    Dictionary<string, object> data =
+                        serializer.Deserialize<Dictionary<string, object>>(text);
+                    string reason = ReadString(data, "error").Trim();
+                    if (reason.Length > 0) return reason;
+                }
+                catch
+                {
+                }
+            }
+            if (text.Length > 0 && text.Length <= 80 &&
+                text[0] != '{' && text[0] != '[')
+                return text;
+            switch (status)
+            {
+                case 400: return "更新参数错误";
+                case 403: return "更新链接已失效";
+                case 404: return "应用未发布";
+                case 429: return "请求太频繁";
+                default: return "检查失败";
+            }
+        }
+
+        private static int RetryAfterSeconds(string value, int fallback)
+        {
+            int seconds;
+            if (int.TryParse((value ?? "").Trim(), NumberStyles.Integer,
+                CultureInfo.InvariantCulture, out seconds) && seconds > 0)
+                return seconds;
+            return fallback;
         }
 
         private static string ReadString(Dictionary<string, object> data, string key)
@@ -385,17 +275,24 @@ namespace _801CoursewareUploader
             return Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
         }
 
-        private static string ComputeSha256(string path)
+        private static bool ReadBool(Dictionary<string, object> data, string key)
         {
-            using (SHA256 sha = SHA256.Create())
-            using (FileStream stream = File.OpenRead(path))
-            {
-                byte[] hash = sha.ComputeHash(stream);
-                StringBuilder builder = new StringBuilder(hash.Length * 2);
-                for (int i = 0; i < hash.Length; i++)
-                    builder.Append(hash[i].ToString("x2", CultureInfo.InvariantCulture));
-                return builder.ToString();
-            }
+            object value;
+            if (data == null || !data.TryGetValue(key, out value) || value == null)
+                return false;
+            if (value is bool) return (bool)value;
+            bool result;
+            return bool.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), out result) && result;
+        }
+
+        private static long ReadLong(Dictionary<string, object> data, string key)
+        {
+            object value;
+            if (data == null || !data.TryGetValue(key, out value) || value == null)
+                return 0;
+            long result;
+            return long.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture),
+                NumberStyles.Integer, CultureInfo.InvariantCulture, out result) ? result : 0;
         }
 
         private static bool IsSha256(string value)
@@ -409,6 +306,13 @@ namespace _801CoursewareUploader
                 if (!hex) return false;
             }
             return true;
+        }
+
+        private static bool IsHttpsUrl(string value)
+        {
+            Uri uri;
+            if (!Uri.TryCreate(value, UriKind.Absolute, out uri)) return false;
+            return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool IsTrustedDownload(string value)

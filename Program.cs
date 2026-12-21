@@ -48,6 +48,11 @@ namespace _801CoursewareUploader
 
                 EnsureLanAccess();
 
+                ThreadPool.QueueUserWorkItem(delegate { UpdateService.Refresh(false); });
+
+                string updaterError;
+                UpdaterLauncher.Launch(true, args, out updaterError);
+
                 Application.Run(new MainForm(restarted));
             }
         }

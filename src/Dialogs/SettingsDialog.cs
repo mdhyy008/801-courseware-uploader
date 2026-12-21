@@ -31,6 +31,7 @@ namespace _801CoursewareUploader
         private readonly FluentButton saveButton;
         private readonly FluentButton clearCacheButton;
         private readonly FluentButton elevateButton;
+        private readonly FluentButton checkUpdateButton;
         private readonly LinkLabel sourceLink;
         private readonly LinkLabel releaseLink;
         private readonly bool elevated;
@@ -93,6 +94,12 @@ namespace _801CoursewareUploader
             elevateButton.Visible = !elevated;
             elevateButton.Click += delegate { RestartElevated(); };
             Controls.Add(elevateButton);
+
+            checkUpdateButton = new FluentButton();
+            checkUpdateButton.Text = "检查更新";
+            checkUpdateButton.Style = FluentButton.Variant.Secondary;
+            checkUpdateButton.Click += delegate { CheckUpdate(); };
+            Controls.Add(checkUpdateButton);
 
             cacheText = "缓存 " + Draw.FormatSize(uploads.CacheBytes());
             clearCacheButton = new FluentButton();
@@ -324,7 +331,17 @@ namespace _801CoursewareUploader
                 linkLabelWidth, linkHeight);
             releaseLink.Bounds = new Rectangle(linkX + linkLabelWidth, releaseY,
                 linkInner - linkLabelWidth, linkHeight);
-            cy = releaseY + linkHeight;
+
+            int checkTop = releaseY + linkHeight + Draw.Scale(this, 8);
+            int checkHeight = Draw.Scale(this, 28);
+            int checkWidth = Math.Max(Draw.Scale(this, 96),
+                TextRenderer.MeasureText(checkUpdateButton.Text, checkUpdateButton.Font).Width +
+                Draw.Scale(this, 32));
+            AddText("当前版本 " + UpdateService.CurrentVersionText, Theme.FontSmall, Theme.TextMuted,
+                linkX, checkTop, linkInner - checkWidth - Draw.Scale(this, 8), checkHeight);
+            checkUpdateButton.Bounds = new Rectangle(linkX + linkInner - checkWidth, checkTop,
+                checkWidth, checkHeight);
+            cy = checkTop + checkHeight;
 
             cards.Add(new Rectangle(pad, cardTop, fullWidth, cy + cardBottom - cardTop));
             int aboutBottom = cy + cardBottom;
@@ -365,6 +382,13 @@ namespace _801CoursewareUploader
             cacheText = "缓存 " + Draw.FormatSize(uploads.CacheBytes());
             Invalidate();
             MessageDialog.Show(this, "清理缓存", "已清理");
+        }
+
+        private void CheckUpdate()
+        {
+            string error;
+            if (!UpdaterLauncher.Launch(false, null, out error))
+                MessageDialog.Show(this, "检查更新", error);
         }
 
         private void RestartElevated()

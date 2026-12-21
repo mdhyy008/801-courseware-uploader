@@ -1,6 +1,8 @@
 (function () {
     'use strict';
 
+    var screenStandalone = document.documentElement.getAttribute('data-screen-standalone') === '1';
+
     var state = {
         dirs: [],
         dirId: null,
@@ -190,6 +192,8 @@
         }
         updateBattery(data.battery);
         updateSystemStatus(data.system);
+        pillData.network = (data.system && data.system.network) || [];
+        refreshPillPopover('network');
         var device = data.device || '';
         var where = '';
         if (data.ip) {
@@ -203,6 +207,9 @@
         }
         var infoDevice = $('infoDevice');
         if (infoDevice) infoDevice.textContent = device || '-';
+        document.title = device
+            ? (screenStandalone ? '屏幕控制：' + device : '课件上传：' + device)
+            : (screenStandalone ? '屏幕控制' : '课件上传');
         if (device) {
             deviceName = device;
             applyScreenTitle();
@@ -212,8 +219,10 @@
     function updateBattery(battery) {
         var pill = $('batteryPill');
         if (!pill) return;
+        pillData.battery = battery || null;
         if (!battery || !battery.present) {
             pill.classList.add('d-none');
+            if (pillPopoverPill === 'battery') closePillPopover();
             return;
         }
         pill.classList.remove('d-none');
@@ -230,6 +239,7 @@
         pill.title = charging ? '正在充电' : '使用电池';
         pill.classList.toggle('charging', charging);
         pill.classList.toggle('low', !charging && percent >= 0 && percent <= 15);
+        refreshPillPopover('battery');
     }
 
     function updateSystemStatus(system) {
@@ -240,11 +250,60 @@
         updateAudioPill(system.audio);
     }
 
+    var displayMode = '';
+    var screenModeSwitching = false;
+
+    function updateDisplayModeButtons() {
+        var clone = $('screenModeClone');
+        var extend = $('screenModeExtend');
+        if (!clone || !extend) return;
+        clone.classList.toggle('active', displayMode === '复制屏');
+        extend.classList.toggle('active', displayMode === '扩展屏');
+    }
+
+    function requestDisplayMode(mode) {
+        var label = mode === 'clone' ? '复制屏' : '扩展屏';
+        if (screenModeSwitching || displayMode === label) return;
+        closePillPopover();
+        askConfirm('切换屏幕模式', '确定切换为' + label + '？', false).then(function (ok) {
+            if (ok) switchDisplayMode(mode);
+        });
+    }
+
+    function switchDisplayMode(mode) {
+        if (screenModeSwitching) return;
+        var label = mode === 'clone' ? '复制屏' : '扩展屏';
+        if (displayMode === label) return;
+        screenModeSwitching = true;
+        var clone = $('screenModeClone');
+        var extend = $('screenModeExtend');
+        if (clone) clone.disabled = true;
+        if (extend) extend.disabled = true;
+        postJson('/api/screen/displaymode', { mode: mode }).then(function (res) {
+            if (res && res.error) throw new Error(res.error);
+            toast('已切换为' + label);
+            setTimeout(function () {
+                refreshStatus().catch(function () { });
+                refreshScreen(true);
+            }, 400);
+        }).catch(function (err) {
+            toast(err.message || '切换失败');
+        }).then(function () {
+            screenModeSwitching = false;
+            if (clone) clone.disabled = false;
+            if (extend) extend.disabled = false;
+        });
+    }
+
     function updateDisplayPill(display) {
+        displayMode = display && display.mode ? display.mode : '';
+        updateDisplayModeButtons();
         var pill = $('displayPill');
         if (!pill) return;
+        pillData.display = display || null;
         if (!display || !display.mode) {
             pill.classList.add('d-none');
+            if (pillPopoverPill === 'display') closePillPopover();
             return;
         }
         pill.classList.remove('d-none');
@@ -279,23 +338,31 @@
             detail += ' · ' + display.width + '×' + display.height;
         }
         pill.title = lines.length ? detail + '\n' + lines.join('\n') : detail;
+        refreshPillPopover('display');
     }
 
     function updateFullscreenPill(fullscreen) {
         var pill = $('fullscreenPill');
         if (!pill) return;
         var active = !!(fullscreen && fullscreen.active);
+        pillData.fullscreen = active ? fullscreen : null;
         pill.classList.toggle('d-none', !active);
-        if (!active) return;
+        if (!active) {
+            if (pillPopoverPill === 'fullscreen') closePillPopover();
+            return;
+        }
         var app = fullscreen.app || '';
         pill.title = app ? app + ' 正在全屏' : '前台窗口正在全屏';
+        refreshPillPopover('fullscreen');
     }
 
     function updatePerfPill(perf) {
         var pill = $('perfPill');
         if (!pill) return;
+        pillData.perf = perf || null;
         if (!perf) {
             pill.classList.add('d-none');
+            if (pillPopoverPill === 'perf') closePillPopover();
             return;
         }
         var cpu = typeof perf.cpu === 'number' ? perf.cpu : -1;
@@ -305,19 +372,23 @@
         if (memory >= 0) parts.push('内存 ' + memory + '%');
         if (!parts.length) {
             pill.classList.add('d-none');
+            if (pillPopoverPill === 'perf') closePillPopover();
             return;
         }
         pill.classList.remove('d-none');
         $('perfText').textContent = parts.join(' · ');
         pill.title = parts.join(' · ');
         pill.classList.toggle('danger', cpu >= 85 || memory >= 90);
+        refreshPillPopover('perf');
     }
 
     function updateAudioPill(audio) {
         var pill = $('audioPill');
         if (!pill) return;
+        pillData.audio = audio || null;
         if (!audio) {
             pill.classList.add('d-none');
+            if (pillPopoverPill === 'audio') closePillPopover();
             return;
         }
         pill.classList.remove('d-none');
@@ -340,8 +411,6 @@
     var updateInfo = null;
     var updateChecking = false;
     var updateBusy = false;
-    var updatePoll = 0;
-    var updateReloading = false;
 
     function updateBadge() {
         var badge = $('brandVersion');
@@ -371,7 +440,7 @@
     function openUpdateModal() {
         modal('updateModal').show();
         renderUpdateDialog();
-        checkUpdate(false);
+        checkUpdate(true);
     }
 
     function renderUpdateDialog() {
@@ -379,106 +448,45 @@
         if (!modalEl) return;
         var current = updateInfo && updateInfo.current ? updateInfo.current : serverVersion;
         var latest = updateInfo && updateInfo.latest ? updateInfo.latest : '';
+        var has = !!(updateInfo && updateInfo.hasUpdate);
         $('updateCurrent').textContent = current ? 'v' + current : '-';
         $('updateLatest').textContent = latest ? 'v' + latest : (updateChecking ? '检查中' : '-');
+        var size = has && updateInfo.fileSize > 0 ? updateInfo.fileSize : 0;
+        $('updateSizeRow').classList.toggle('d-none', !size);
+        $('updateSize').textContent = size ? formatSize(size) : '-';
+        var log = has && updateInfo.changelog ? updateInfo.changelog : '';
+        $('updateLog').textContent = log;
+        $('updateLog').classList.toggle('d-none', !log);
         if (updateBusy) return;
-        $('updateApply').disabled = !(updateInfo && updateInfo.hasUpdate);
+        $('updateApply').disabled = false;
+        $('updateApply').textContent = updateInfo && updateInfo.downloadType === 'third_party' ? '下载' : '更新';
         var status = $('updateStatus');
         if (updateChecking) status.textContent = '正在检查';
-        else if (updateInfo && updateInfo.hasUpdate) status.textContent = '可更新';
+        else if (has) status.textContent = '可更新';
         else if (updateInfo && updateInfo.error) status.textContent = updateInfo.error;
+        else if (updateInfo && updateInfo.message) status.textContent = updateInfo.message;
         else if (latest) status.textContent = '已是最新版本';
         else status.textContent = '';
-        $('updateProgress').classList.add('d-none');
-        $('updateProgressBar').style.width = '0%';
     }
 
     function applyUpdate() {
-        if (updateBusy || !updateInfo || !updateInfo.hasUpdate) return;
+        if (updateBusy) return;
         updateBusy = true;
-        updateReloading = false;
         $('updateApply').disabled = true;
-        $('updateStatus').textContent = '正在下载';
-        $('updateProgress').classList.remove('d-none');
-        $('updateProgressBar').style.width = '0%';
+        $('updateStatus').textContent = '正在打开更新器';
         postJson('/api/update/apply', {}).then(function (result) {
-            if (result && result.error) throw new Error(result.error);
-            startUpdatePoll();
+            updateBusy = false;
+            if (!result || !result.ok) {
+                $('updateApply').disabled = false;
+                $('updateStatus').textContent = (result && result.error) || '无法打开更新器';
+                return;
+            }
+            $('updateStatus').textContent = '已在这台电脑上打开更新器，请在电脑屏幕上完成更新';
         }).catch(function (err) {
             updateBusy = false;
             $('updateApply').disabled = false;
-            $('updateStatus').textContent = (err && err.message) || '更新失败';
-            $('updateProgress').classList.add('d-none');
+            $('updateStatus').textContent = (err && err.message) || '无法打开更新器';
         });
-    }
-
-    function startUpdatePoll() {
-        if (updatePoll) clearInterval(updatePoll);
-        updatePoll = setInterval(pollUpdateStatus, 1000);
-        pollUpdateStatus();
-    }
-
-    function pollUpdateStatus() {
-        fetch('/api/update/status', { cache: 'no-store' })
-            .then(function (response) { return response.json(); })
-            .then(function (data) {
-                if (!data) return;
-                if (data.state === 'error') {
-                    failUpdate(data.applyError || '更新失败');
-                    return;
-                }
-                if (data.state === 'restarting') {
-                    waitForRestart();
-                    return;
-                }
-                $('updateProgressBar').style.width = (data.progress || 0) + '%';
-                $('updateStatus').textContent = data.state === 'extracting' ? '正在安装' : '正在下载';
-            })
-            .catch(function () {
-                waitForRestart();
-            });
-    }
-
-    function failUpdate(message) {
-        if (updatePoll) {
-            clearInterval(updatePoll);
-            updatePoll = 0;
-        }
-        updateBusy = false;
-        $('updateApply').disabled = false;
-        $('updateStatus').textContent = message;
-        $('updateProgress').classList.add('d-none');
-    }
-
-    function waitForRestart() {
-        if (updatePoll) {
-            clearInterval(updatePoll);
-            updatePoll = 0;
-        }
-        $('updateStatus').textContent = '正在重启';
-        $('updateProgress').classList.remove('d-none');
-        $('updateProgressBar').style.width = '100%';
-        if (updateReloading) return;
-        updateReloading = true;
-        var attempts = 0;
-        var timer = setInterval(function () {
-            attempts++;
-            fetch('/api/status', { cache: 'no-store' })
-                .then(function (response) {
-                    if (!response.ok) throw new Error('wait');
-                    return response.json();
-                })
-                .then(function (data) {
-                    if (!data) return;
-                    clearInterval(timer);
-                    location.reload();
-                })
-                .catch(function () {
-                    if (attempts < 120) return;
-                    clearInterval(timer);
-                    failUpdate('更新超时，请手动刷新页面');
-                });
-        }, 1500);
     }
 
     function sizeText(bytes) {
@@ -492,15 +500,8 @@
 
     function updateDisks(disks) {
         diskCache = disks || [];
-        var button = $('btnDiskSpace');
-        if (!button) return;
-        button.classList.toggle('d-none', !diskCache.length);
-        updateDiskMeter();
-    }
-
-    function updateDiskMeter() {
-        var meter = $('diskMeter');
-        if (!meter) return;
+        var pill = $('diskPill');
+        if (!pill) return;
         var total = 0;
         var free = 0;
         var known = false;
@@ -512,27 +513,378 @@
             known = true;
         }
         if (!known || total <= 0) {
-            meter.classList.add('d-none');
+            pill.classList.add('d-none');
+            if (pillPopoverPill === 'disk') closePillPopover();
             return;
         }
+        pill.classList.remove('d-none');
         free = Math.max(0, Math.min(total, free));
         var used = (total - free) / total * 100;
-        $('diskMeterUsed').style.width = used.toFixed(1) + '%';
-        $('diskMeterText').textContent = '剩余 ' + sizeText(free) + ' / ' + sizeText(total);
-        meter.classList.remove('d-none');
-        meter.title = '已占用 ' + sizeText(total - free) + '，剩余 ' + sizeText(free);
+        $('diskPillFill').style.width = used.toFixed(1) + '%';
+        $('diskPillText').textContent = '剩余 ' + sizeText(free);
+        pill.title = '已占用 ' + sizeText(total - free) + '，剩余 ' + sizeText(free);
+        refreshPillPopover('disk');
     }
 
-    function showDiskSpace() {
-        var list = $('diskList');
-        list.textContent = '';
-        for (var i = 0; i < diskCache.length; i++) {
-            var line = document.createElement('div');
-            line.className = 'disk-line';
-            line.textContent = diskCache[i].name + '剩余可用：' + sizeText(diskCache[i].free);
-            list.appendChild(line);
+    var pillData = { battery: null, display: null, fullscreen: null, perf: null, audio: null, network: null };
+    var qrSrc = '/api/qrcode?t=' + Date.now();
+    var pillPopoverPill = null;
+    var audioState = { muted: false, volume: -1 };
+
+    function pillRow(label, value) {
+        var row = document.createElement('div');
+        row.className = 'pill-popover-row';
+        var name = document.createElement('span');
+        name.textContent = label;
+        var content = document.createElement('strong');
+        content.textContent = value;
+        row.appendChild(name);
+        row.appendChild(content);
+        return row;
+    }
+
+    function refreshPillPopover(id) {
+        if (pillPopoverPill === id && id !== 'audio') renderPillPopover();
+    }
+
+    function closePillPopover() {
+        var pop = $('pillPopover');
+        if (pop) pop.classList.add('d-none');
+        pillPopoverPill = null;
+    }
+
+    function showPillPopover(id, anchor) {
+        pillPopoverPill = id;
+        renderPillPopover();
+        var pop = $('pillPopover');
+        if (!pop) return;
+        pop.classList.remove('d-none');
+        placePillPopover(anchor);
+    }
+
+    function placePillPopover(anchor) {
+        var pop = $('pillPopover');
+        if (!pop) return;
+        var rect = anchor.getBoundingClientRect();
+        var width = pop.offsetWidth;
+        var height = pop.offsetHeight;
+        var left = rect.left;
+        var top = rect.bottom + 6;
+        if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+        if (left < 8) left = 8;
+        if (top + height > window.innerHeight - 8) top = rect.top - height - 6;
+        if (top < 8) top = 8;
+        pop.style.left = left + 'px';
+        pop.style.top = top + 'px';
+    }
+
+    function renderPillPopover() {
+        var title = $('pillPopoverTitle');
+        var body = $('pillPopoverBody');
+        var pop = $('pillPopover');
+        if (!title || !body || !pop) return;
+        pop.classList.toggle('wide', pillPopoverPill === 'audio');
+        body.textContent = '';
+        if (pillPopoverPill === 'display') {
+            var display = pillData.display;
+            title.textContent = '显示';
+            if (!display || !display.mode) {
+                body.appendChild(pillRow('状态', '暂无数据'));
+                return;
+            }
+            body.appendChild(pillRow('模式', display.mode));
+            if (display.width && display.height) {
+                body.appendChild(pillRow('分辨率', display.width + '×' + display.height));
+            }
+            if (display.count) body.appendChild(pillRow('显示器', display.count + ' 台'));
+            var secondary = 0;
+            var screens = display.screens || [];
+            for (var i = 0; i < screens.length; i++) {
+                var screen = screens[i];
+                if (!screen.width || !screen.height) continue;
+                var label = screen.primary ? '主屏' : '副屏 ' + (++secondary);
+                body.appendChild(pillRow(label, screen.width + '×' + screen.height));
+            }
+            var modeSwitch = document.createElement('div');
+            modeSwitch.className = 'screen-mode-switch';
+            var modes = [
+                { mode: 'clone', text: '复制', label: '复制屏' },
+                { mode: 'extend', text: '扩展', label: '扩展屏' }
+            ];
+            for (var m = 0; m < modes.length; m++) {
+                (function (entry) {
+                    var button = document.createElement('button');
+                    button.type = 'button';
+                    button.className = 'screen-mode-btn' + (displayMode === entry.label ? ' active' : '');
+                    button.textContent = entry.text;
+                    button.addEventListener('click', function () { requestDisplayMode(entry.mode); });
+                    modeSwitch.appendChild(button);
+                })(modes[m]);
+            }
+            body.appendChild(modeSwitch);
+        } else if (pillPopoverPill === 'network') {
+            title.textContent = '网络';
+            var network = pillData.network || [];
+            if (!network.length) {
+                body.appendChild(pillRow('状态', '暂无数据'));
+                return;
+            }
+            for (var n = 0; n < network.length; n++) {
+                var card = network[n];
+                var group = document.createElement('div');
+                group.className = 'pill-popover-group';
+                group.textContent = card.name + (card.type ? ' · ' + card.type : '');
+                body.appendChild(group);
+                if (card.description) body.appendChild(pillRow('型号', card.description));
+                if (card.ipv4) body.appendChild(pillRow('IPv4', card.ipv4));
+                if (card.mask) body.appendChild(pillRow('子网掩码', card.mask));
+                if (card.gateway) body.appendChild(pillRow('网关', card.gateway));
+                if (card.mac) body.appendChild(pillRow('MAC', card.mac));
+                if (card.dns) body.appendChild(pillRow('DNS', card.dns));
+                if (card.speed) body.appendChild(pillRow('速率', card.speed));
+                body.appendChild(pillRow('DHCP', card.dhcp ? '自动获取' : '静态地址'));
+            }
+            var qrBox = document.createElement('div');
+            qrBox.className = 'pill-qr-box';
+            var qrLabel = document.createElement('div');
+            qrLabel.className = 'pill-qr-label';
+            qrLabel.textContent = '扫码访问';
+            var qrImage = document.createElement('img');
+            qrImage.className = 'pill-qr';
+            qrImage.src = qrSrc;
+            qrImage.alt = '二维码';
+            qrBox.appendChild(qrLabel);
+            qrBox.appendChild(qrImage);
+            body.appendChild(qrBox);
+        } else if (pillPopoverPill === 'fullscreen') {
+            var fullscreen = pillData.fullscreen;
+            title.textContent = '放映';
+            body.appendChild(pillRow('状态', '放映中'));
+            body.appendChild(pillRow('应用', fullscreen && fullscreen.app ? fullscreen.app : '前台窗口'));
+        } else if (pillPopoverPill === 'perf') {
+            var perf = pillData.perf;
+            title.textContent = '性能';
+            if (!perf) {
+                body.appendChild(pillRow('状态', '暂无数据'));
+                return;
+            }
+            body.appendChild(pillRow('CPU',
+                typeof perf.cpu === 'number' && perf.cpu >= 0 ? perf.cpu + '%' : '-'));
+            body.appendChild(pillRow('内存',
+                typeof perf.memory === 'number' && perf.memory >= 0 ? perf.memory + '%' : '-'));
+        } else if (pillPopoverPill === 'battery') {
+            var battery = pillData.battery;
+            title.textContent = '电池';
+            if (!battery || !battery.present) {
+                body.appendChild(pillRow('状态', '暂无数据'));
+                return;
+            }
+            body.appendChild(pillRow('电量',
+                typeof battery.percent === 'number' && battery.percent >= 0
+                    ? battery.percent + '%' : '-'));
+            body.appendChild(pillRow('状态', battery.charging ? '充电中' : '使用中'));
+        } else if (pillPopoverPill === 'disk') {
+            title.textContent = '磁盘';
+            for (var d = 0; d < diskCache.length; d++) {
+                var info = diskCache[d];
+                if (!info || !(info.total > 0)) continue;
+                body.appendChild(pillRow(info.name,
+                    '剩余 ' + sizeText(info.free) + ' / ' + sizeText(info.total)));
+            }
+        } else if (pillPopoverPill === 'audio') {
+            title.textContent = '音频输出';
+            renderAudioControls(body);
         }
-        modal('diskModal').show();
+    }
+
+    function updateAudioMuteIcon() {
+        var icon = $('audioMuteIcon');
+        if (!icon) return;
+        var muted = !!audioState.muted;
+        icon.className = 'bi bi-' + (muted ? 'volume-mute-fill' : 'volume-up-fill');
+        var button = $('audioMuteBtn');
+        if (button) button.title = muted ? '取消静音' : '静音';
+    }
+
+    function renderAudioControls(body) {
+        var label = document.createElement('label');
+        label.className = 'form-label small mb-1';
+        label.textContent = '输出设备';
+        var select = document.createElement('select');
+        select.className = 'form-select form-select-sm';
+        select.id = 'audioDeviceSelect';
+        select.disabled = true;
+        var placeholder = document.createElement('option');
+        placeholder.textContent = '加载中';
+        select.appendChild(placeholder);
+        body.appendChild(label);
+        body.appendChild(select);
+
+        var controls = document.createElement('div');
+        controls.className = 'audio-controls';
+        var mute = document.createElement('button');
+        mute.type = 'button';
+        mute.className = 'btn btn-outline-secondary btn-sm';
+        mute.id = 'audioMuteBtn';
+        var icon = document.createElement('i');
+        icon.id = 'audioMuteIcon';
+        icon.className = 'bi bi-volume-up-fill';
+        mute.appendChild(icon);
+        var range = document.createElement('input');
+        range.type = 'range';
+        range.className = 'form-range';
+        range.id = 'audioVolumeRange';
+        range.min = '0';
+        range.max = '100';
+        range.step = '1';
+        range.value = audioState.volume >= 0 ? String(audioState.volume) : '50';
+        var value = document.createElement('span');
+        value.className = 'audio-volume-value';
+        value.id = 'audioVolumeValue';
+        value.textContent = audioState.volume >= 0 ? audioState.volume + '%' : '-';
+        controls.appendChild(mute);
+        controls.appendChild(range);
+        controls.appendChild(value);
+        body.appendChild(controls);
+
+        updateAudioMuteIcon();
+        bindAudioControls();
+        loadAudioDevices();
+    }
+
+    function loadAudioDevices() {
+        fetch('/api/audio', { cache: 'no-store' }).then(function (response) {
+            return response.json();
+        }).then(function (data) {
+            var select = $('audioDeviceSelect');
+            if (!select || !data) return;
+            select.textContent = '';
+            var devices = data.devices || [];
+            for (var i = 0; i < devices.length; i++) {
+                var option = document.createElement('option');
+                option.value = devices[i].id;
+                option.textContent = devices[i].name || devices[i].id;
+                select.appendChild(option);
+            }
+            if (data.defaultId) select.value = data.defaultId;
+            select.disabled = !devices.length;
+            if (typeof data.volume === 'number' && data.volume >= 0) {
+                audioState.volume = data.volume;
+                var range = $('audioVolumeRange');
+                if (range) range.value = String(data.volume);
+                var value = $('audioVolumeValue');
+                if (value) value.textContent = data.volume + '%';
+            }
+            audioState.muted = !!data.muted;
+            updateAudioMuteIcon();
+        }).catch(function () {
+            var select = $('audioDeviceSelect');
+            if (!select) return;
+            select.textContent = '';
+            var option = document.createElement('option');
+            option.textContent = '读取失败';
+            select.appendChild(option);
+        });
+    }
+
+    function bindAudioControls() {
+        var select = $('audioDeviceSelect');
+        if (select) {
+            select.addEventListener('change', function () {
+                var id = select.value;
+                if (!id) return;
+                select.disabled = true;
+                postJson('/api/audio/device', { id: id }).then(function (result) {
+                    if (result && result.error) throw new Error(result.error);
+                    toast('已切换音频设备');
+                    refreshStatus().catch(function () { });
+                }).catch(function (err) {
+                    toast(err.message || '切换失败');
+                }).then(function () {
+                    loadAudioDevices();
+                });
+            });
+        }
+        var mute = $('audioMuteBtn');
+        if (mute) {
+            mute.addEventListener('click', function () {
+                var next = !audioState.muted;
+                mute.disabled = true;
+                postJson('/api/audio/mute', { muted: next }).then(function (result) {
+                    if (result && result.error) throw new Error(result.error);
+                    audioState.muted = next;
+                    updateAudioMuteIcon();
+                    toast(next ? '已静音' : '已取消静音');
+                    refreshStatus().catch(function () { });
+                }).catch(function (err) {
+                    toast(err.message || '设置静音失败');
+                }).then(function () {
+                    mute.disabled = false;
+                });
+            });
+        }
+        var range = $('audioVolumeRange');
+        if (range) {
+            range.addEventListener('input', function () {
+                var value = parseInt(range.value, 10);
+                var label = $('audioVolumeValue');
+                if (label) label.textContent = value + '%';
+                scheduleAudioVolume(value);
+            });
+        }
+    }
+
+    var audioVolumeTimer = 0;
+    var audioVolumePending = -1;
+
+    function scheduleAudioVolume(percent) {
+        audioVolumePending = percent;
+        if (audioVolumeTimer) return;
+        audioVolumeTimer = setTimeout(function () {
+            audioVolumeTimer = 0;
+            var value = audioVolumePending;
+            audioVolumePending = -1;
+            postJson('/api/audio/volume', { volume: value }).then(function (result) {
+                if (result && result.error) throw new Error(result.error);
+                audioState.volume = value;
+                updateAudioMuteIcon();
+            }).catch(function (err) {
+                toast(err.message || '设置音量失败');
+            });
+        }, 180);
+    }
+
+    function bindPillPopover() {
+        document.addEventListener('click', function (event) {
+            var target = event.target;
+            var pill = target && target.closest ? target.closest('[data-pill]') : null;
+            if (pill) {
+                var id = pill.getAttribute('data-pill');
+                if (pillPopoverPill === id) {
+                    closePillPopover();
+                } else {
+                    showPillPopover(id, pill);
+                }
+                return;
+            }
+            var pop = $('pillPopover');
+            if (pop && !pop.contains(target)) closePillPopover();
+        });
+        document.addEventListener('keydown', function (event) {
+            if (!pillPopoverPill) return;
+            if (event.key === 'Escape') {
+                closePillPopover();
+                return;
+            }
+            if ((event.key === 'Enter' || event.key === ' ') && event.target &&
+                event.target.getAttribute && event.target.getAttribute('data-pill')) {
+                event.preventDefault();
+                event.target.click();
+            }
+        });
+        window.addEventListener('resize', function () {
+            if (pillPopoverPill) closePillPopover();
+        });
     }
 
     async function getJson(path) {
@@ -656,6 +1008,21 @@
             modal('rosterModal').hide();
             if (resolver) resolver(null);
             applyRoster([], false);
+        });
+        $('rosterCopyPrompt').addEventListener('click', function () {
+            var prompt = [
+                '请从下面的日程图片或名单中提取所有有课题的讲者姓名。',
+                '要求：',
+                '1. 每个姓名单独占一行，按日程中出现的先后顺序编号，格式为「序号-姓名」，例如：',
+                '1-张三',
+                '2-李四',
+                '3-王五',
+                '2. 只提取有课题（讲课任务）的讲者，没有课题的人员不要提取。',
+                '3. 只输出姓名，不要输出课题名称、职称、单位、时间、地点、会场等其他内容。',
+                '4. 同一人多次出现时按出现次数保留，每次单独占一行。',
+                '5. 不要使用任何 Markdown 符号，不要添加解释说明。'
+            ].join('\n');
+            toast(copyPlainText(prompt) ? '提示词已复制' : '复制失败');
         });
         $('rosterModal').addEventListener('hidden.bs.modal', function () {
             var resolver = state.rosterResolver;
@@ -1039,7 +1406,7 @@
         treeMenu = null;
     }
 
-    function showTreeMenu(x, y, path, isRoot) {
+    function showTreeMenu(x, y, path, isRoot, firstFile) {
         hideTreeMenu();
         var menu = document.createElement('div');
         menu.className = 'tree-menu';
@@ -1056,6 +1423,14 @@
             menu.appendChild(button);
         }
 
+        if (firstFile) {
+            addItem('打开目录里的首个文件', false, function () {
+                openOnServer({
+                    name: firstFile,
+                    path: path ? path + '\\' + firstFile : firstFile
+                });
+            });
+        }
         addItem('下载', false, function () { downloadFolder(path); });
         if (!isRoot) {
             addItem('重命名', false, function () { openFolderDialog('rename', path); });
@@ -1466,6 +1841,7 @@
 
     var screenInfo = null;
     var screenIndex = 0;
+    var standaloneScreenIndex = null;
     var screenErrorShown = false;
     var deviceName = '';
 
@@ -1598,10 +1974,6 @@
         }
         var transport = $('infoTransport');
         if (transport) transport.textContent = screenTransportNames[screenTransport] || 'MJPEG';
-        var status = $('infoStatus');
-        if (status) {
-            status.textContent = !screenInfo ? '-' : (screenLocked ? '已锁定' : '可操作');
-        }
         var permission = $('infoPermission');
         if (permission) {
             permission.textContent = !screenInfo ? '-' : (screenInfo.elevated === true ? '管理员' : '普通');
@@ -1654,11 +2026,6 @@
         });
     }
 
-    function setInfoStatus(text) {
-        var status = $('infoStatus');
-        if (status) status.textContent = text;
-    }
-
     function setInfoPointer(x, y) {
         var screen = screenAt(screenIndex);
         var pointer = $('infoPointer');
@@ -1671,6 +2038,11 @@
         var screen = screenAt(screenIndex);
         if (!dialog || !screen || screen.width <= 0 || screen.height <= 0) return;
         refreshScreenInfoRows();
+        if (screenStandalone) {
+            dialog.style.width = '';
+            dialog.style.maxWidth = '';
+            return;
+        }
         if (dialog.classList.contains('modal-fullscreen')) {
             dialog.style.width = '';
             dialog.style.maxWidth = '';
@@ -1808,6 +2180,12 @@
         $('screenLoadingBlur').style.backgroundImage = shot ? 'url("' + shot + '")' : 'none';
 
         screenLockSize = null;
+        if (screenStandalone) {
+            $('screenLoading').classList.remove('d-none');
+            clearTimeout(screenLoadingTimer);
+            screenLoadingTimer = setTimeout(endScreenLoading, 12000);
+            return;
+        }
         var dialog = $('screenModal').querySelector('.modal-dialog');
         if (!dialog || !dialog.classList.contains('modal-fullscreen')) {
             var width = body.clientWidth;
@@ -2041,27 +2419,41 @@
         getJson('/api/screen/info').then(function (info) {
             screenInfo = info;
             applyScreenTitle();
-            $('screenElevate').classList.toggle('d-none', info.elevated !== false);
+            var elevate = $('screenElevate');
+            if (elevate) elevate.classList.toggle('d-none', info.elevated !== false);
             var select = $('screenSelect');
-            select.innerHTML = '';
             var screens = info.screens || [];
-            for (var i = 0; i < screens.length; i++) {
-                var option = document.createElement('option');
-                option.value = String(screens[i].id);
-                option.textContent = screens[i].name;
-                select.appendChild(option);
+            if (select) {
+                select.innerHTML = '';
+                for (var i = 0; i < screens.length; i++) {
+                    var option = document.createElement('option');
+                    option.value = String(screens[i].id);
+                    option.textContent = screens[i].name;
+                    select.appendChild(option);
+                }
             }
-            screenIndex = info.primary >= 0 ? info.primary : 0;
-            select.value = String(screenIndex);
-            select.classList.toggle('d-none', screens.length < 2);
+            if (screenStandalone && standaloneScreenIndex !== null && screenAt(standaloneScreenIndex)) {
+                screenIndex = standaloneScreenIndex;
+            } else {
+                screenIndex = info.primary >= 0 ? info.primary : 0;
+            }
+            if (select) {
+                select.value = String(screenIndex);
+                select.classList.toggle('d-none', screens.length < 2);
+            }
             updateTransportLabel();
             var qualitySelect = $('infoQuality');
             if (qualitySelect) qualitySelect.value = String(info.quality || 40);
             applyScreenOptions(info);
+            if (screenStandalone) {
+                var standaloneModal = $('screenModal');
+                standaloneModal.classList.add('show');
+                standaloneModal.style.display = 'block';
+            }
             fitScreenDialog();
             startTransport();
             openPointerSocket();
-            modal('screenModal').show();
+            if (!screenStandalone) modal('screenModal').show();
         }).catch(function (err) {
             toast(err.message || '无法获取屏幕');
         });
@@ -2069,7 +2461,7 @@
 
     var screenRefreshing = false;
 
-    function refreshScreen() {
+    function refreshScreen(silent) {
         if (screenRefreshing) return;
         screenRefreshing = true;
         var button = $('screenRefresh');
@@ -2082,25 +2474,30 @@
         getJson('/api/screen/info').then(function (info) {
             screenInfo = info;
             var select = $('screenSelect');
-            select.innerHTML = '';
             var screens = info.screens || [];
-            for (var i = 0; i < screens.length; i++) {
-                var option = document.createElement('option');
-                option.value = String(screens[i].id);
-                option.textContent = screens[i].name;
-                select.appendChild(option);
+            if (select) {
+                select.innerHTML = '';
+                for (var i = 0; i < screens.length; i++) {
+                    var option = document.createElement('option');
+                    option.value = String(screens[i].id);
+                    option.textContent = screens[i].name;
+                    select.appendChild(option);
+                }
             }
             screenIndex = screenAt(previous) ? previous : (info.primary >= 0 ? info.primary : 0);
-            select.value = String(screenIndex);
-            select.classList.toggle('d-none', screens.length < 2);
-            $('screenElevate').classList.toggle('d-none', info.elevated !== false);
+            if (select) {
+                select.value = String(screenIndex);
+                select.classList.toggle('d-none', screens.length < 2);
+            }
+            var elevate = $('screenElevate');
+            if (elevate) elevate.classList.toggle('d-none', info.elevated !== false);
             var qualitySelect = $('infoQuality');
             if (qualitySelect) qualitySelect.value = String(info.quality || 40);
             applyScreenOptions(info);
             updateTransportLabel();
             fitScreenDialog();
             startTransport();
-            toast('画面已刷新');
+            if (!silent) toast('画面已刷新');
         }).catch(function (err) {
             toast(err.message || '刷新失败');
         }).then(function () {
@@ -2136,7 +2533,9 @@
             if (!res.ok) throw new Error(res.error || '提权失败');
             stopTransport();
             toast('已提权，5 秒后自动刷新页面');
-            setTimeout(function () { location.href = '/'; }, 5000);
+            setTimeout(function () {
+                location.href = screenStandalone ? '/screen' + location.search : '/';
+            }, 5000);
         }).catch(function (err) {
             screenElevating = false;
             resetScreenElevateButton();
@@ -2152,58 +2551,11 @@
         return Date.now() < screenInputBlockUntil;
     }
 
-    var SCREEN_IDLE_MS = 15000;
-    var screenLocked = false;
-    var screenIdleTimer = 0;
-
-    function clearScreenIdle() {
-        if (screenIdleTimer) {
-            clearTimeout(screenIdleTimer);
-            screenIdleTimer = 0;
-        }
-    }
-
-    function noteScreenActivity() {
-        clearScreenIdle();
-        if (!screenInfo || screenMinimized || screenLocked) return;
-        screenIdleTimer = setTimeout(lockScreenControl, SCREEN_IDLE_MS);
-    }
-
-    function lockScreenControl() {
-        screenIdleTimer = 0;
-        if (!screenInfo || screenMinimized || screenLocked) return;
-        screenLocked = true;
-        pointerActive = false;
-        pointerPending = null;
-        if (pointerFrame) {
-            cancelAnimationFrame(pointerFrame);
-            pointerFrame = 0;
-        }
-        releaseKeys();
-        $('screenLock').classList.remove('d-none');
-        setInfoStatus('已锁定');
-    }
-
-    function unlockScreenControl() {
-        screenLocked = false;
-        $('screenLock').classList.add('d-none');
-        setInfoStatus('可操作');
-        noteScreenActivity();
-    }
-
-    function pauseScreenIdle() {
-        clearScreenIdle();
-        screenLocked = false;
-        $('screenLock').classList.add('d-none');
-        setInfoStatus('可操作');
-    }
-
     function moveScreenMedia(from, to) {
         var children = Array.prototype.slice.call(from.children);
         for (var i = 0; i < children.length; i++) {
             var child = children[i];
             if (child.id === 'screenLoading') continue;
-            if (child.id === 'screenLock') continue;
             if (child.classList && child.classList.contains('screen-float-hint')) continue;
             to.appendChild(child);
         }
@@ -2218,7 +2570,6 @@
         float.style.bottom = '';
         float.classList.remove('d-none');
         screenMinimized = true;
-        pauseScreenIdle();
         var instance = bootstrap.Modal.getInstance($('screenModal'));
         if (instance) instance.hide();
     }
@@ -2230,7 +2581,6 @@
         screenInputBlockUntil = Date.now() + 500;
         var instance = bootstrap.Modal.getInstance($('screenModal'));
         if (instance) instance.show();
-        noteScreenActivity();
     }
 
     function closeScreenFromFloat() {
@@ -2290,7 +2640,7 @@
     }
 
     function screenModalDragStart(event) {
-        if (event.button !== 0) return;
+        if (screenStandalone || event.button !== 0) return;
         var dialog = $('screenModal').querySelector('.modal-dialog');
         if (!dialog || dialog.classList.contains('modal-fullscreen')) return;
         if (event.target.closest &&
@@ -2366,7 +2716,6 @@
 
     function closeScreen() {
         screenMinimized = false;
-        pauseScreenIdle();
         var float = $('screenFloat');
         if (float) {
             moveScreenMedia($('screenFloatBody'), $('screenBody'));
@@ -2477,8 +2826,7 @@
     }
 
     function screenPointerDown(event, element) {
-        if (!screenInfo || screenLocked || screenInputBlocked()) return;
-        noteScreenActivity();
+        if (!screenInfo || screenInputBlocked()) return;
         if (event.button === 3 || event.button === 4) {
             var side = screenPoint(event, element, false);
             if (!side) return;
@@ -2525,8 +2873,7 @@
     }
 
     function screenPointerMove(event, element) {
-        if (screenLocked || screenInputBlocked()) return;
-        noteScreenActivity();
+        if (screenInputBlocked()) return;
         if (!pointerActive) {
             if (!screenPointerVisible) return;
             var hover = screenPoint(event, element, true);
@@ -2547,8 +2894,7 @@
     }
 
     function screenPointerUp(event, element) {
-        if (screenLocked || screenInputBlocked()) return;
-        noteScreenActivity();
+        if (screenInputBlocked()) return;
         if (!pointerActive) return;
         pointerActive = false;
         pointerPending = null;
@@ -2565,7 +2911,7 @@
     }
 
     function screenPointerCancel(event, element) {
-        if (screenLocked || screenInputBlocked()) return;
+        if (screenInputBlocked()) return;
         if (!pointerActive) return;
         pointerActive = false;
         pointerPending = null;
@@ -2580,7 +2926,7 @@
     }
 
     function screenWheel(event, element) {
-        if (!screenInfo || screenLocked || screenInputBlocked()) return;
+        if (!screenInfo || screenInputBlocked()) return;
         var point = screenPoint(event, element, true);
         if (!point) return;
         event.preventDefault();
@@ -2589,7 +2935,6 @@
         if (!delta) return;
         delta = Math.max(-1200, Math.min(1200, delta));
         sendPointer('w', point.x, point.y, pointerChannel(), delta);
-        noteScreenActivity();
     }
 
     var keyVkMap = {
@@ -2640,7 +2985,7 @@
 
     function screenKeyboardActive() {
         var element = $('screenModal');
-        return !!element && element.classList.contains('show');
+        return !!element && element.classList.contains('show') && state.openModals <= 1;
     }
 
     function screenTyping(event) {
@@ -2669,7 +3014,7 @@
 
     function screenKeyDown(event) {
         if (!screenKeyboardActive() || screenTyping(event) || screenKeyHelpOpen()) return;
-        if (screenLocked || screenInputBlocked()) return;
+        if (screenInputBlocked()) return;
         var vk = keyToVk(event);
         if (!vk) return;
         event.preventDefault();
@@ -2678,12 +3023,11 @@
         if (pressedKeys[vk] != null) return;
         pressedKeys[vk] = pointerChannel();
         sendKey(vk, true, pressedKeys[vk]);
-        noteScreenActivity();
     }
 
     function screenKeyUp(event) {
         if (!screenKeyboardActive()) return;
-        if (screenLocked || screenInputBlocked()) return;
+        if (screenInputBlocked()) return;
         var vk = keyToVk(event);
         if (!vk) return;
         event.preventDefault();
@@ -2952,7 +3296,7 @@
         card.addEventListener('click', function () { selectFolder(folderPath); });
         card.addEventListener('contextmenu', function (event) {
             event.preventDefault();
-            showTreeMenu(event.clientX, event.clientY, folderPath);
+            showTreeMenu(event.clientX, event.clientY, folderPath, false, item.first || '');
         });
         card.addEventListener('dragover', function (event) {
             if (!event.dataTransfer || !hasFiles(event.dataTransfer)) return;
@@ -4241,6 +4585,227 @@
         if (hint) hint.classList.remove('show');
     }
 
+    function openScreenWindow() {
+        var availW = window.screen && window.screen.availWidth ? window.screen.availWidth : 1280;
+        var availH = window.screen && window.screen.availHeight ? window.screen.availHeight : 800;
+        var width = Math.min(availW, 1280);
+        var height = Math.min(availH, 860);
+        var left = Math.max(0, Math.round((availW - width) / 2));
+        var top = Math.max(0, Math.round((availH - height) / 2));
+        var features = 'popup=1,width=' + width + ',height=' + height +
+            ',left=' + left + ',top=' + top + ',resizable=yes,scrollbars=no';
+        var url = '/screen?screen=' + encodeURIComponent(screenIndex) +
+            '&transport=' + encodeURIComponent(screenTransport) +
+            '&pointer=' + (screenPointerVisible ? '1' : '0');
+        var win = window.open(url, 'screenControl', features);
+        if (!win) {
+            toast('浏览器拦截了新窗口，请允许弹出窗口');
+            return;
+        }
+        try { win.focus(); } catch (e) { }
+        var instance = bootstrap.Modal.getInstance($('screenModal'));
+        if (instance) instance.hide();
+    }
+
+    function bindScreenEvents() {
+        var screenModalEl = $('screenModal');
+        var btnScreen = $('btnScreen');
+        if (btnScreen) btnScreen.addEventListener('click', function () { openScreen(); });
+        var openWindowBtn = $('screenOpenWindow');
+        if (openWindowBtn) openWindowBtn.addEventListener('click', function () { openScreenWindow(); });
+        var elevateBtn = $('screenElevateBtn');
+        if (elevateBtn) elevateBtn.addEventListener('click', function () { requestScreenElevate(); });
+        var pointerToggle = $('screenPointerToggle');
+        if (pointerToggle) pointerToggle.addEventListener('click', function () {
+            setScreenPointerVisible(!screenPointerVisible);
+        });
+        var refreshBtn = $('screenRefresh');
+        if (refreshBtn) refreshBtn.addEventListener('click', function () { refreshScreen(); });
+        var modeClone = $('screenModeClone');
+        if (modeClone) modeClone.addEventListener('click', function () { requestDisplayMode('clone'); });
+        var modeExtend = $('screenModeExtend');
+        if (modeExtend) modeExtend.addEventListener('click', function () { requestDisplayMode('extend'); });
+        var diffQuality = $('infoDiffQuality');
+        if (diffQuality) diffQuality.addEventListener('change', function () {
+            var value = parseInt(this.value, 10) || 0;
+            saveScreenOptions('diff', '清晰度 ' + (value > 0 ? value : '原生'));
+        });
+        var rtcQuality = $('infoRtcQuality');
+        if (rtcQuality) rtcQuality.addEventListener('change', function () {
+            var value = parseInt(this.value, 10) || 0;
+            saveScreenOptions('rtc', '清晰度 ' + (value > 0 ? value : '原生'));
+        });
+        var rtcBitrate = $('infoRtcBitrate');
+        if (rtcBitrate) rtcBitrate.addEventListener('change', function () {
+            var value = parseInt(this.value, 10) || 32;
+            saveScreenOptions('rtc', '码率 ' + value + ' Mbps');
+        });
+        var quality = $('infoQuality');
+        if (quality) quality.addEventListener('change', function () {
+            var q = parseInt(this.value, 10) || 40;
+            postJson('/api/screen/quality', { quality: q }).then(function (res) {
+                var applied = res && res.quality ? res.quality : q;
+                $('infoQuality').value = String(applied);
+                toast('画质 ' + applied);
+            }).catch(function (err) {
+                toast(err.message || '画质切换失败');
+            });
+        });
+        var sysKeyMenu = $('screenSysKeyMenu');
+        if (sysKeyMenu) sysKeyMenu.addEventListener('click', function (event) {
+            var item = event.target.closest ? event.target.closest('[data-winkey]') : null;
+            if (!item) return;
+            event.preventDefault();
+            if (!screenInfo) return;
+            sendPointer('s', parseInt(item.getAttribute('data-winkey'), 10), 0, pointerChannel());
+        });
+        var screenSelect = $('screenSelect');
+        if (screenSelect) screenSelect.addEventListener('change', function () {
+            selectScreen(parseInt(this.value, 10));
+        });
+        updateTransportLabel();
+        updatePointerToggle();
+        var transportMenu = $('screenTransportMenu');
+        if (transportMenu) transportMenu.addEventListener('click', function (event) {
+            var item = event.target.closest ? event.target.closest('.dropdown-item[data-transport]') : null;
+            if (!item) return;
+            event.preventDefault();
+            var kind = item.getAttribute('data-transport');
+            if (kind === screenTransport) return;
+            setTransport(kind);
+            if (screenInfo) startTransport();
+        });
+        var maximizeBtn = $('screenMaximize');
+        if (maximizeBtn) maximizeBtn.addEventListener('click', toggleScreenMaximize);
+        var minimizeBtn = $('screenMinimize');
+        if (minimizeBtn) minimizeBtn.addEventListener('click', minimizeScreen);
+        var floatExpand = $('screenFloatExpand');
+        if (floatExpand) floatExpand.addEventListener('click', expandScreen);
+        var floatClose = $('screenFloatClose');
+        if (floatClose) floatClose.addEventListener('click', closeScreenFromFloat);
+        var screenHeader = screenModalEl ? screenModalEl.querySelector('.modal-header') : null;
+        if (!screenStandalone && screenHeader) {
+            screenHeader.addEventListener('pointerdown', screenModalDragStart);
+            screenHeader.addEventListener('pointermove', screenModalDragMove);
+            screenHeader.addEventListener('pointerup', screenModalDragEnd);
+            screenHeader.addEventListener('pointercancel', screenModalDragEnd);
+        }
+        var floatBar = $('screenFloatBar');
+        if (floatBar) {
+            floatBar.addEventListener('pointerdown', screenFloatDragStart);
+            floatBar.addEventListener('pointermove', screenFloatDragMove);
+            floatBar.addEventListener('pointerup', screenFloatDragEnd);
+            floatBar.addEventListener('pointercancel', screenFloatDragEnd);
+        }
+        var floatBody = $('screenFloatBody');
+        if (floatBody) {
+            floatBody.addEventListener('pointerenter', startHintTone);
+            floatBody.addEventListener('pointerleave', stopHintTone);
+            floatBody.addEventListener('pointerdown', screenFloatDragStart);
+            floatBody.addEventListener('pointermove', screenFloatDragMove);
+            floatBody.addEventListener('pointerup', screenFloatDragEnd);
+            floatBody.addEventListener('pointercancel', screenFloatDragEnd);
+        }
+        var floatOpen = $('screenFloatOpen');
+        if (floatOpen) floatOpen.addEventListener('click', function () {
+            screenFloatDragEnd();
+            expandScreen();
+        });
+        var screenTargets = [$('screenImage'), $('screenCanvas'), $('screenVideo')];
+        for (var s = 0; s < screenTargets.length; s++) {
+            (function (element) {
+                if (!element) return;
+                element.addEventListener('pointerdown', function (event) {
+                    screenPointerDown(event, element);
+                });
+                element.addEventListener('pointermove', function (event) {
+                    screenPointerMove(event, element);
+                });
+                element.addEventListener('pointerup', function (event) {
+                    screenPointerUp(event, element);
+                });
+                element.addEventListener('pointercancel', function (event) {
+                    screenPointerCancel(event, element);
+                });
+                element.addEventListener('wheel', function (event) {
+                    screenWheel(event, element);
+                }, { passive: false });
+                element.addEventListener('mousedown', function (event) {
+                    if (event.button === 3 || event.button === 4) event.preventDefault();
+                });
+                element.addEventListener('mouseup', function (event) {
+                    if (event.button === 3 || event.button === 4) event.preventDefault();
+                });
+                element.addEventListener('auxclick', function (event) {
+                    if (event.button === 3 || event.button === 4) event.preventDefault();
+                });
+                element.addEventListener('contextmenu', function (event) {
+                    event.preventDefault();
+                });
+            })(screenTargets[s]);
+        }
+        document.addEventListener('keydown', screenKeyDown, true);
+        document.addEventListener('keyup', screenKeyUp, true);
+        window.addEventListener('blur', function () { releaseKeys(); });
+        window.addEventListener('resize', function () {
+            if (!screenInfo || screenMinimized) return;
+            if (!$('screenModal').classList.contains('show')) return;
+            fitScreenDialog();
+        });
+        document.addEventListener('visibilitychange', function () {
+            if (document.hidden) releaseKeys();
+        });
+        var screenImage = $('screenImage');
+        if (screenImage) {
+            screenImage.addEventListener('load', function () {
+                if (screenTransport === 'mjpeg') endScreenLoading();
+            });
+            screenImage.addEventListener('error', function () {
+                if (screenTransport !== 'mjpeg') return;
+                endScreenLoading();
+                if (!screenErrorShown && screenInfo) {
+                    screenErrorShown = true;
+                    toast('屏幕画面获取失败');
+                }
+            });
+        }
+        var screenVideo = $('screenVideo');
+        if (screenVideo) screenVideo.addEventListener('playing', function () {
+            if (screenTransport === 'rtc') endScreenLoading();
+        });
+        if (!screenStandalone && screenModalEl) {
+            screenModalEl.addEventListener('click', function (event) {
+                if (event.target === this) minimizeScreen();
+            });
+            screenModalEl.addEventListener('hidden.bs.modal', function () {
+                if (!screenMinimized) closeScreen();
+            });
+        }
+        var windowClose = $('screenWindowClose');
+        if (windowClose) windowClose.addEventListener('click', function () {
+            closeScreen();
+            try { window.close(); } catch (e) { }
+        });
+    }
+
+    function initStandaloneScreen() {
+        var params = new URLSearchParams(location.search);
+        var transport = params.get('transport');
+        if (transport === 'diff' || transport === 'mjpeg' || transport === 'rtc') {
+            screenTransport = transport;
+        }
+        var pointer = params.get('pointer');
+        if (pointer === '1' || pointer === '0') {
+            screenPointerVisible = pointer === '1';
+        }
+        var screen = parseInt(params.get('screen'), 10);
+        if (!isNaN(screen)) standaloneScreenIndex = screen;
+        bindScreenEvents();
+        heartbeat();
+        setInterval(heartbeat, 5000);
+        openScreen();
+    }
+
     function bindEvents() {
         trackModals();
 
@@ -4287,171 +4852,13 @@
             loadList(true);
         });
 
-        $('btnQr').addEventListener('click', function () {
-            $('qrImage').src = '/api/qrcode?t=' + Date.now();
-            modal('qrModal').show();
-        });
 
         $('brandVersion').addEventListener('click', openUpdateModal);
         $('updateApply').addEventListener('click', applyUpdate);
 
-        $('btnDiskSpace').addEventListener('click', function () { showDiskSpace(); });
+        bindPillPopover();
 
-        $('btnScreen').addEventListener('click', function () { openScreen(); });
-        $('screenElevateBtn').addEventListener('click', function () { requestScreenElevate(); });
-        $('screenPointerToggle').addEventListener('click', function () {
-            setScreenPointerVisible(!screenPointerVisible);
-        });
-        $('screenRefresh').addEventListener('click', function () { refreshScreen(); });
-        $('infoDiffQuality').addEventListener('change', function () {
-            var value = parseInt(this.value, 10) || 0;
-            saveScreenOptions('diff', '清晰度 ' + (value > 0 ? value : '原生'));
-        });
-        $('infoRtcQuality').addEventListener('change', function () {
-            var value = parseInt(this.value, 10) || 0;
-            saveScreenOptions('rtc', '清晰度 ' + (value > 0 ? value : '原生'));
-        });
-        $('infoRtcBitrate').addEventListener('change', function () {
-            var value = parseInt(this.value, 10) || 32;
-            saveScreenOptions('rtc', '码率 ' + value + ' Mbps');
-        });
-        $('infoQuality').addEventListener('change', function () {
-            var quality = parseInt(this.value, 10) || 40;
-            postJson('/api/screen/quality', { quality: quality }).then(function (res) {
-                var applied = res && res.quality ? res.quality : quality;
-                $('infoQuality').value = String(applied);
-                toast('画质 ' + applied);
-            }).catch(function (err) {
-                toast(err.message || '画质切换失败');
-            });
-        });
-        $('screenUnlock').addEventListener('click', function (event) {
-            event.stopPropagation();
-            unlockScreenControl();
-        });
-        $('screenLock').addEventListener('click', function () {
-            var button = $('screenUnlock');
-            if (!button) return;
-            button.classList.remove('nudge');
-            void button.offsetWidth;
-            button.classList.add('nudge');
-        });
-        $('screenUnlock').addEventListener('animationend', function () {
-            this.classList.remove('nudge');
-        });
-        $('screenSysKeyMenu').addEventListener('click', function (event) {
-            var item = event.target.closest ? event.target.closest('[data-winkey]') : null;
-            if (!item) return;
-            event.preventDefault();
-            if (screenLocked || !screenInfo) return;
-            sendPointer('s', parseInt(item.getAttribute('data-winkey'), 10), 0, pointerChannel());
-            noteScreenActivity();
-        });
-        $('screenModal').addEventListener('shown.bs.modal', function () {
-            noteScreenActivity();
-        });
-        $('screenSelect').addEventListener('change', function () {
-            selectScreen(parseInt(this.value, 10));
-        });
-        updateTransportLabel();
-        updatePointerToggle();
-        $('screenTransportMenu').addEventListener('click', function (event) {
-            var item = event.target.closest ? event.target.closest('.dropdown-item[data-transport]') : null;
-            if (!item) return;
-            event.preventDefault();
-            var kind = item.getAttribute('data-transport');
-            if (kind === screenTransport) return;
-            setTransport(kind);
-            if (screenInfo) startTransport();
-        });
-        $('screenMaximize').addEventListener('click', toggleScreenMaximize);
-        $('screenMinimize').addEventListener('click', minimizeScreen);
-        $('screenFloatExpand').addEventListener('click', expandScreen);
-        $('screenFloatClose').addEventListener('click', closeScreenFromFloat);
-        var screenHeader = $('screenModal').querySelector('.modal-header');
-        screenHeader.addEventListener('pointerdown', screenModalDragStart);
-        screenHeader.addEventListener('pointermove', screenModalDragMove);
-        screenHeader.addEventListener('pointerup', screenModalDragEnd);
-        screenHeader.addEventListener('pointercancel', screenModalDragEnd);
-        var floatBar = $('screenFloatBar');
-        floatBar.addEventListener('pointerdown', screenFloatDragStart);
-        floatBar.addEventListener('pointermove', screenFloatDragMove);
-        floatBar.addEventListener('pointerup', screenFloatDragEnd);
-        floatBar.addEventListener('pointercancel', screenFloatDragEnd);
-        var floatBody = $('screenFloatBody');
-        floatBody.addEventListener('pointerenter', startHintTone);
-        floatBody.addEventListener('pointerleave', stopHintTone);
-        floatBody.addEventListener('pointerdown', screenFloatDragStart);
-        floatBody.addEventListener('pointermove', screenFloatDragMove);
-        floatBody.addEventListener('pointerup', screenFloatDragEnd);
-        floatBody.addEventListener('pointercancel', screenFloatDragEnd);
-        $('screenFloatOpen').addEventListener('click', function () {
-            screenFloatDragEnd();
-            expandScreen();
-        });
-        var screenTargets = [$('screenImage'), $('screenCanvas'), $('screenVideo')];
-        for (var s = 0; s < screenTargets.length; s++) {
-            (function (element) {
-                element.addEventListener('pointerdown', function (event) {
-                    screenPointerDown(event, element);
-                });
-                element.addEventListener('pointermove', function (event) {
-                    screenPointerMove(event, element);
-                });
-                element.addEventListener('pointerup', function (event) {
-                    screenPointerUp(event, element);
-                });
-                element.addEventListener('pointercancel', function (event) {
-                    screenPointerCancel(event, element);
-                });
-                element.addEventListener('wheel', function (event) {
-                    screenWheel(event, element);
-                }, { passive: false });
-                element.addEventListener('mousedown', function (event) {
-                    if (event.button === 3 || event.button === 4) event.preventDefault();
-                });
-                element.addEventListener('mouseup', function (event) {
-                    if (event.button === 3 || event.button === 4) event.preventDefault();
-                });
-                element.addEventListener('auxclick', function (event) {
-                    if (event.button === 3 || event.button === 4) event.preventDefault();
-                });
-                element.addEventListener('contextmenu', function (event) {
-                    event.preventDefault();
-                });
-            })(screenTargets[s]);
-        }
-        document.addEventListener('keydown', screenKeyDown, true);
-        document.addEventListener('keyup', screenKeyUp, true);
-        window.addEventListener('blur', function () { releaseKeys(); });
-        window.addEventListener('resize', function () {
-            if (!screenInfo || screenMinimized) return;
-            if (!$('screenModal').classList.contains('show')) return;
-            fitScreenDialog();
-        });
-        document.addEventListener('visibilitychange', function () {
-            if (document.hidden) releaseKeys();
-        });
-        $('screenImage').addEventListener('load', function () {
-            if (screenTransport === 'mjpeg') endScreenLoading();
-        });
-        $('screenImage').addEventListener('error', function () {
-            if (screenTransport !== 'mjpeg') return;
-            endScreenLoading();
-            if (!screenErrorShown && screenInfo) {
-                screenErrorShown = true;
-                toast('屏幕画面获取失败');
-            }
-        });
-        $('screenVideo').addEventListener('playing', function () {
-            if (screenTransport === 'rtc') endScreenLoading();
-        });
-        $('screenModal').addEventListener('click', function (event) {
-            if (event.target === this) minimizeScreen();
-        });
-        $('screenModal').addEventListener('hidden.bs.modal', function () {
-            if (!screenMinimized) closeScreen();
-        });
+        bindScreenEvents();
 
         $('btnFoldUploads').addEventListener('click', function () {
             if (!state.uploads.length) return;
@@ -4657,7 +5064,13 @@
         }
     }
 
-    if (document.readyState === 'loading') {
+    if (screenStandalone) {
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', initStandaloneScreen);
+        } else {
+            initStandaloneScreen();
+        }
+    } else if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {
         init();

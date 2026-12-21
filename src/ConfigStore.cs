@@ -11,6 +11,8 @@ namespace _801CoursewareUploader
         private static readonly ConfigStore instance = new ConfigStore();
         public static ConfigStore Instance { get { return instance; } }
 
+        public static Action SaveFailed;
+
         private readonly object gate = new object();
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private AppConfig config;
@@ -92,6 +94,12 @@ namespace _801CoursewareUploader
             }
             catch
             {
+                Action handler = SaveFailed;
+                if (handler != null)
+                {
+                    try { handler(); }
+                    catch { }
+                }
             }
         }
 

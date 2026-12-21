@@ -45,6 +45,7 @@ namespace _801CoursewareUploader
         private bool exiting;
         private bool centered;
         private bool startHidden;
+        private bool saveFailureShown;
 
         private const string InAppTitle = "被控端程序";
 
@@ -67,18 +68,10 @@ namespace _801CoursewareUploader
             uploads = new UploadManager(catalog);
             auth = new WebAuth();
             server = new WebServer(catalog, uploads, auth);
-            server.ShutdownRequested = delegate
+            ConfigStore.SaveFailed = delegate
             {
-                closingConfirmed = true;
-                try
-                {
-                    BeginInvoke(new Action(ExitApplication));
-                }
-                catch
-                {
-                    try { ExitApplication(); }
-                    catch { Environment.Exit(0); }
-                }
+                try { BeginInvoke(new Action(ReportSaveFailure)); }
+                catch { }
             };
             StartServer();
 
@@ -238,9 +231,20 @@ namespace _801CoursewareUploader
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
-            if (centered) return;
-            centered = true;
-            Native.CenterOnScreen(this);
+            if (!centered)
+            {
+                centered = true;
+                Native.CenterOnScreen(this);
+            }
+        }
+
+        private void ReportSaveFailure()
+        {
+            if (saveFailureShown) return;
+            saveFailureShown = true;
+            ShowMainWindow();
+            MessageDialog.Show(this, "无法保存设置",
+                "程序目录不可写，讲者名单和设置无法保存。请把整个程序文件夹移到有写入权限的位置（例如 D 盘），或以管理员身份运行。");
         }
 
         protected override void SetVisibleCore(bool value)
@@ -700,13 +704,16 @@ namespace _801CoursewareUploader
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (!exiting && e.CloseReason == CloseReason.UserClosing)
+            bool updaterClosing = !exiting &&
+                e.CloseReason == CloseReason.UserClosing &&
+                UpdaterLauncher.IsRunning();
+            if (!exiting && e.CloseReason == CloseReason.UserClosing && !updaterClosing)
             {
                 e.Cancel = true;
                 Hide();
                 return;
             }
-            if (!closingConfirmed && uploads.HasActive)
+            if (!closingConfirmed && !updaterClosing && uploads.HasActive)
             {
                 if (!MessageDialog.Confirm(this, "退出", "仍有上传任务", "退出", true))
                 {

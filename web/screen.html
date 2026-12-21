@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-screen-standalone="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>屏幕控制</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d6efd'/%3E%3Cpath d='M16 6l8 8h-5v8h-6v-8H8z' fill='%23fff'/%3E%3Crect x='8' y='25' width='16' height='2.4' rx='1.2' fill='%23fff'/%3E%3C/svg%3E">
+<script>
+(function () {
+    var mq = window.matchMedia('(prefers-color-scheme: dark)');
+    function apply() {
+        document.documentElement.setAttribute('data-bs-theme', mq.matches ? 'dark' : 'light');
+    }
+    apply();
+    if (mq.addEventListener) mq.addEventListener('change', apply);
+    else if (mq.addListener) mq.addListener(apply);
+})();
+</script>
+<link rel="stylesheet" href="/vendor/bootstrap.min.css">
+<link rel="stylesheet" href="/vendor/bootstrap-icons.min.css">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body class="screen-standalone">
+
+<div class="modal fade" id="screenModal" tabindex="-1" aria-hidden="false">
+    <div class="modal-dialog">
+        <div class="screen-frame">
+        <div class="modal-content">
+            <div class="screen-elevate d-none" id="screenElevate">
+                <span>普通权限运行：任务管理器等管理员窗口无法控制</span>
+                <button type="button" class="btn btn-sm btn-warning" id="screenElevateBtn">提权重启</button>
+            </div>
+            <div class="modal-body screen-body" id="screenBody">
+                <img id="screenImage" class="d-none" alt="屏幕画面" draggable="false">
+                <canvas id="screenCanvas" class="d-none"></canvas>
+                <video id="screenVideo" class="d-none" autoplay muted playsinline></video>
+                <div class="screen-loading d-none" id="screenLoading">
+                    <div class="screen-loading-blur" id="screenLoadingBlur"></div>
+                    <span class="screen-loading-text">正在加载画面</span>
+                </div>
+            </div>
+        </div>
+        </div>
+    </div>
+</div>
+
+<script src="/vendor/bootstrap.bundle.min.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

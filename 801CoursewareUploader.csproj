@@ -118,6 +118,7 @@
     <Compile Include="Program.cs" />
     <Compile Include="src\AppPaths.cs" />
     <Compile Include="src\ConfigStore.cs" />
+    <Compile Include="src\DisplayMode.cs" />
     <Compile Include="src\Draw.cs" />
     <Compile Include="src\FileCatalog.cs" />
     <Compile Include="src\Hashing.cs" />
@@ -132,6 +133,7 @@
     <Compile Include="src\SystemStatus.cs" />
     <Compile Include="src\Theme.cs" />
     <Compile Include="src\UpdateService.cs" />
+    <Compile Include="src\UpdaterLauncher.cs" />
     <Compile Include="src\UploadManager.cs" />
     <Compile Include="src\WebAuth.cs" />
     <Compile Include="src\WebServer.cs" />
@@ -175,6 +177,9 @@
     <EmbeddedResource Include="web\manual.html">
       <LogicalName>web/manual.html</LogicalName>
     </EmbeddedResource>
+    <EmbeddedResource Include="web\screen.html">
+      <LogicalName>web/screen.html</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="web\app.js">
       <LogicalName>web/app.js</LogicalName>
     </EmbeddedResource>
@@ -206,6 +211,13 @@
   <ItemGroup>
     <Content Include="vendor\rtc\vpxmd.dll">
       <Link>vpxmd.dll</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="vendor\updater\Update.exe">
+      <Link>Update.exe</Link>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+    <Content Include="update.json">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>801课件上传</title>
+<title>课件上传</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230d6efd'/%3E%3Cpath d='M16 6l8 8h-5v8h-6v-8H8z' fill='%23fff'/%3E%3Crect x='8' y='25' width='16' height='2.4' rx='1.2' fill='%23fff'/%3E%3C/svg%3E">
 <script>
 (function () {
@@ -27,40 +27,35 @@
         <i class="bi bi-cloud-arrow-up-fill"></i>
         <span>801课件上传</span>
         <span class="brand-version" id="brandVersion"></span>
-        <button type="button" class="btn btn-sm qr-btn" id="btnQr" title="二维码">
-            <i class="bi bi-qr-code"></i>
-        </button>
     </div>
     <div class="conn-state">
         <span id="connText" title="服务器连接状态：未连接">未连接</span>
         <span class="conn-dot" id="connDot" title="未连接"></span>
-        <span class="conn-info" id="connInfo"></span>
-        <span class="battery-pill d-none" id="batteryPill" title="">
+        <span class="conn-info" id="connInfo" role="button" tabindex="0" data-pill="network"></span>
+        <span class="battery-pill d-none" id="batteryPill" title="" role="button" tabindex="0" data-pill="battery">
             <i class="bi bi-battery-full" id="batteryIcon"></i>
             <span id="batteryText"></span>
         </span>
-        <span class="sys-pill d-none" id="displayPill" title="">
+        <span class="sys-pill d-none" id="displayPill" title="" role="button" tabindex="0" data-pill="display">
             <i class="bi bi-display" id="displayIcon"></i>
             <span id="displayText"></span>
         </span>
-        <span class="sys-pill d-none" id="fullscreenPill" title="">
+        <span class="sys-pill d-none" id="fullscreenPill" title="" role="button" tabindex="0" data-pill="fullscreen">
             <i class="bi bi-fullscreen"></i>
             <span>放映中</span>
         </span>
-        <span class="sys-pill d-none" id="perfPill" title="">
+        <span class="sys-pill d-none" id="perfPill" title="" role="button" tabindex="0" data-pill="perf">
             <i class="bi bi-cpu"></i>
             <span id="perfText"></span>
         </span>
-        <span class="sys-pill d-none" id="audioPill" title="">
+        <span class="sys-pill d-none" id="audioPill" title="" role="button" tabindex="0" data-pill="audio">
             <i class="bi bi-volume-up-fill" id="audioIcon"></i>
             <span id="audioText"></span>
         </span>
-        <button type="button" class="btn btn-outline-secondary btn-sm d-none" id="btnDiskSpace" title="磁盘空间">
+        <span class="disk-pill d-none" id="diskPill" title="" role="button" tabindex="0" data-pill="disk">
+            <span class="disk-pill-fill" id="diskPillFill"></span>
             <i class="bi bi-hdd"></i>
-        </button>
-        <span class="disk-meter d-none" id="diskMeter">
-            <span class="disk-meter-track"><span class="disk-meter-used" id="diskMeterUsed"></span></span>
-            <span class="disk-meter-text" id="diskMeterText"></span>
+            <span id="diskPillText"></span>
         </span>
     </div>
     <div class="topbar-right">
@@ -159,20 +154,6 @@
 
 <input type="file" id="fileInput" multiple hidden>
 
-<div class="modal fade" id="qrModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-sm">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">扫码访问</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-            </div>
-            <div class="modal-body qr-box">
-                <img id="qrImage" alt="二维码">
-            </div>
-        </div>
-    </div>
-</div>
-
 <div class="modal fade" id="conflictModal" tabindex="-1" data-bs-backdrop="static" aria-hidden="true">
     <div class="modal-dialog modal-dialog-centered">
         <div class="modal-content">
@@ -238,18 +219,9 @@
     </div>
 </div>
 
-<div class="modal fade" id="diskModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-centered modal-sm">
-        <div class="modal-content">
-            <div class="modal-header">
-                <h5 class="modal-title">服务端磁盘占用</h5>
-                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
-            </div>
-            <div class="modal-body">
-                <div id="diskList"></div>
-            </div>
-        </div>
-    </div>
+<div class="pill-popover d-none" id="pillPopover" aria-hidden="true">
+    <div class="pill-popover-title" id="pillPopoverTitle"></div>
+    <div class="pill-popover-body" id="pillPopoverBody"></div>
 </div>
 
 <div class="modal fade" id="screenModal" tabindex="-1" aria-hidden="true" data-bs-keyboard="false" data-bs-backdrop="static">
@@ -264,6 +236,13 @@
             <div class="screen-info-row">
                 <span class="screen-info-label">显示器</span>
                 <span class="screen-info-value" id="infoMonitor">-</span>
+            </div>
+            <div class="screen-info-row">
+                <span class="screen-info-label">模式</span>
+                <div class="screen-mode-switch">
+                    <button type="button" class="screen-mode-btn" id="screenModeClone">复制</button>
+                    <button type="button" class="screen-mode-btn" id="screenModeExtend">扩展</button>
+                </div>
             </div>
             <div class="screen-info-row">
                 <span class="screen-info-label">分辨率</span>
@@ -328,10 +307,6 @@
                     <option value="16">16 Mbps</option>
                     <option value="32">32 Mbps</option>
                 </select>
-            </div>
-            <div class="screen-info-row">
-                <span class="screen-info-label">操作</span>
-                <span class="screen-info-value" id="infoStatus">-</span>
             </div>
             <div class="screen-info-row">
                 <span class="screen-info-label">权限</span>
@@ -409,6 +384,9 @@
                         </ul>
                     </div>
                 </div>
+                <button type="button" class="screen-window-btn" id="screenOpenWindow" title="新窗口打开">
+                    <i class="bi bi-box-arrow-up-right"></i>
+                </button>
                 <button type="button" class="screen-window-btn" id="screenMinimize" title="最小化">
                     <i class="bi bi-dash-lg"></i>
                 </button>
@@ -430,9 +408,6 @@
                 <div class="screen-loading d-none" id="screenLoading">
                     <div class="screen-loading-blur" id="screenLoadingBlur"></div>
                     <span class="screen-loading-text">正在加载画面</span>
-                </div>
-                <div class="screen-lock d-none" id="screenLock">
-                    <button type="button" class="btn btn-sm btn-primary" id="screenUnlock">解锁</button>
                 </div>
             </div>
         </div>
@@ -469,10 +444,9 @@
             <div class="modal-body">
                 <div class="update-row"><span>当前版本</span><strong id="updateCurrent">-</strong></div>
                 <div class="update-row"><span>最新版本</span><strong id="updateLatest">-</strong></div>
+                <div class="update-row d-none" id="updateSizeRow"><span>文件大小</span><strong id="updateSize">-</strong></div>
+                <div class="update-log d-none" id="updateLog"></div>
                 <div class="update-status" id="updateStatus"></div>
-                <div class="progress update-progress d-none" id="updateProgress">
-                    <div class="progress-bar" id="updateProgressBar" style="width:0%"></div>
-                </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">关闭</button>
@@ -522,6 +496,9 @@
             </div>
             <div class="modal-body">
                 <textarea class="form-control" id="rosterInput" rows="6" autocomplete="off" spellcheck="false"></textarea>
+                <div class="d-flex justify-content-end mt-2">
+                    <button type="button" class="btn btn-outline-secondary btn-sm" id="rosterCopyPrompt">让 AI 帮你提取讲者名单，点击复制提示词</button>
+                </div>
                 <div class="form-text text-danger d-none" id="rosterError"></div>
             </div>
             <div class="modal-footer">
